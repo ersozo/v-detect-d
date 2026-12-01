@@ -202,6 +202,10 @@ class Detector:
 
         return detections
 
+    def is_ready(self) -> bool:
+        """True if a model is loaded (detections are meaningful)."""
+        return self._model is not None
+
     def set_confidence(self, confidence: float) -> None:
         self.confidence = max(0.1, min(1.0, confidence))
 

@@ -11,6 +11,7 @@ import multiprocessing
 import re
 from queue import Empty
 
+from alarm_rules import effective_detect_classes, rules_enabled
 from camera_process import CameraProcess
 
 logger = logging.getLogger(__name__)
@@ -83,7 +84,8 @@ class ProcessManager:
             control_queue=control_q,
             response_queue=response_q,
             stop_event=stop_e,
-            detect_classes=camera_config.get("detect_classes", [0]),
+            detect_classes=effective_detect_classes(camera_config),
+            rules_mode=rules_enabled(camera_config),
             custom_model=camera_config.get("custom_model"),
             crop_enabled=camera_config.get("crop_enabled", False),
             crop_x=camera_config.get("crop_x", 0),
@@ -173,7 +175,29 @@ class ProcessManager:
     def send_command(self, camera_id: str, command: dict) -> None:
         q = self.control_queues.get(camera_id)
         if q is not None:
-            q.put(command)
+            try:
+                q.put(command)
+            except (OSError, ValueError):
+                pass  # queue closed (camera stopping)
+
+    def push_runtime_config(self, camera_config: dict) -> None:
+        """Hot-apply settings that don't need a process restart."""
+        camera_id = camera_config["id"]
+        if camera_id in self._camera_configs:
+            self._camera_configs[camera_id] = camera_config
+        self.send_command(camera_id, {
+            "cmd": "update_config",
+            "confidence": camera_config.get("confidence", 0.5),
+            "frame_skip": camera_config.get("frame_skip", 0),
+            "blur_faces": camera_config.get("blur_faces", False),
+            "detect_classes": effective_detect_classes(camera_config),
+            "rules_mode": rules_enabled(camera_config),
+            "crop_enabled": camera_config.get("crop_enabled", False),
+            "crop_x": camera_config.get("crop_x", 0),
+            "crop_y": camera_config.get("crop_y", 0),
+            "crop_w": camera_config.get("crop_w", 0),
+            "crop_h": camera_config.get("crop_h", 0),
+        })
 
     async def request_frame(
         self, camera_id: str, draw: bool = True, timeout: float = 5.0

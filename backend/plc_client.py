@@ -48,18 +48,20 @@ def update_plc(
     config: dict,
     lifebit_value: bool,
     detection_active: bool,
-    camera_states: dict[str, bool] | None = None,
-    cameras_cfg: dict[str, dict] | None = None,
+    outputs: list[tuple] | None = None,
     clear_bits: list[tuple] | None = None,
 ):
-    """Write lifebit + aggregate detection status + per-camera bits to the PLC.
+    """Write lifebit + aggregate detection status + output bits to the PLC.
+
+    *outputs* is a list of ``(db, byte, bit, value)`` (db None = PLC's DB);
+    the caller resolves camera and rule outputs into it.  *clear_bits* is a
+    list of ``(db, byte, bit)`` to reset once (unmapped outputs).
 
     Bits are grouped by (DB, byte index).  Each affected byte is read from the
     PLC first and only the bits owned by V-Detect are modified, so bits in the
     same byte that belong to the PLC program are preserved (read-modify-write).
     """
     global_db = config["db_number"]
-    plc_id = config.get("id")
     bit_values: dict[tuple[int, int], dict[int, bool]] = {}  # (db, byte) -> {bit: value}
 
     def set_bit(db, byte_idx, bit_idx, value):
@@ -67,33 +69,24 @@ def update_plc(
             raise ValueError(f"Invalid bit index {bit_idx} (must be 0-7)")
         if int(byte_idx) < 0:
             raise ValueError(f"Invalid byte index {byte_idx}")
+        db = global_db if db is None else db
         bit_values.setdefault((int(db), int(byte_idx)), {})[int(bit_idx)] = bool(value)
 
     # 0. Outputs that were unmapped/deleted: reset once.  Written first so a
     #    still-active mapping of the same address below takes precedence.
     for db, byte_idx, bit_idx in clear_bits or []:
-        set_bit(db if db is not None else global_db, byte_idx, bit_idx, False)
+        set_bit(db, byte_idx, bit_idx, False)
 
     # 1. Main signals (global DB)
     set_bit(global_db, config["lifebit_byte"], config["lifebit_bit"], lifebit_value)
     set_bit(global_db, config["detection_byte"], config["detection_bit"], detection_active)
 
-    # 2. Per-camera signals from Camera config (Many-to-Many explicit outputs)
-    # Cameras without a known state (stopped, never seen) are written as False
-    # so their bit can never stay latched at a stale True.
-    camera_states = camera_states or {}
-    if cameras_cfg:
-        for cam_id, cam_data in cameras_cfg.items():
-            val = camera_states.get(cam_id, False)
-            outputs = cam_data.get("plc_outputs") or []
-            for out in outputs:
-                if out.get("plc_id") == plc_id:
-                    target_db = out.get("db_number") or global_db
-                    byte_idx = out.get("byte_idx")
-                    bit_idx = out.get("bit_idx")
-                    
-                    if byte_idx is not None and bit_idx is not None:
-                        set_bit(target_db, byte_idx, bit_idx, val)
+    # 2. Camera / rule outputs.  If the same bit is targeted twice, True wins
+    #    (an alarm must never be masked by another mapping).
+    for db, byte_idx, bit_idx, value in outputs or []:
+        key = (int(global_db if db is None else db), int(byte_idx))
+        prev = bit_values.get(key, {}).get(int(bit_idx), False)
+        set_bit(db, byte_idx, bit_idx, bool(value) or prev)
 
     # 3. Read-modify-write each affected (DB, byte)
     for (db, byte_idx), bits in bit_values.items():
@@ -101,6 +94,23 @@ def update_plc(
         for bit_idx, value in bits.items():
             snap7.util.set_bool(data, 0, bit_idx, value)
         plc.db_write(db, byte_idx, data)
+
+
+def read_bits(plc, config: dict, addresses: list[tuple]) -> dict[tuple, bool]:
+    """Read ``(db, byte, bit)`` addresses (db None = PLC's DB).
+
+    Returns ``{(db, byte, bit): value}`` keyed by the *given* tuples.
+    """
+    global_db = config["db_number"]
+    cache: dict[tuple[int, int], int] = {}
+    result: dict[tuple, bool] = {}
+    for addr in addresses:
+        db, byte_idx, bit_idx = addr
+        key = (int(global_db if db is None else db), int(byte_idx))
+        if key not in cache:
+            cache[key] = plc.db_read(key[0], key[1], 1)[0]
+        result[addr] = bool((cache[key] >> int(bit_idx)) & 1)
+    return result
 
 
 def check_connection(config: dict) -> bool:

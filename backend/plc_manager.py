@@ -1,25 +1,50 @@
-"""Event-driven PLC manager with camera-state aggregation.
+"""Event-driven PLC manager with camera-state aggregation and alarm rules.
 
-Reads detection events from *all* camera event queues, aggregates
-them (person detected in ANY camera → True), and drives the PLC at
-a fixed update rate (~10 Hz).
+Reads detection events from *all* camera event queues, decides the alarm
+state of every camera and drives the PLCs at a fixed rate (~10 Hz).
 
-This decouples PLC writes from the individual camera loops, matching
-arch.txt principle #4:  "PLC event-driven & aggregate".
+A camera's alarm state comes from one of two sources:
+
+* **Legacy detection mode** (no alarm rules): any detection inside the
+  ROI/zones raises the alarm, with a short off-delay against flicker.
+* **Alarm rule mode**: a :class:`alarm_rules.RuleEngine` evaluates
+  "count of class X in zone Z <op> N" rules (AND/OR), gated by
+  always / anchor object / PLC trigger bit, debounced by ``hold_ms``.
+
+Outputs per PLC: lifebit, aggregate detection bit, each camera's own bit
+(``plc_outputs``) and optional per-rule bits.
 """
 
 import asyncio
+import json
 import logging
+import threading
 import time
 from queue import Empty
 from typing import TYPE_CHECKING
 
-from plc_client import SNAP7_AVAILABLE, LifeBit, connect_plc, update_plc
+from alarm_rules import ALL_ZONES, RuleEngine, rules_enabled
+from plc_client import SNAP7_AVAILABLE, LifeBit, connect_plc, read_bits, update_plc
 
 if TYPE_CHECKING:
     from event_store import EventStore
 
 logger = logging.getLogger(__name__)
+
+# Legacy mode: keep the alarm on this long after the last detection
+OFF_DELAY_SECONDS = 0.8
+# A camera that has not published any event for this long (RTSP lost,
+# process hung) must not keep its last state forever.
+STALE_SECONDS = 5.0
+# Connection-relevant PLC fields; a change forces a reconnect
+_CONN_KEYS = ("ip", "rack", "slot", "enabled")
+
+
+def _addr(o: dict | None) -> tuple | None:
+    """(plc_id, db, byte, bit) of an output/trigger dict, or None if incomplete."""
+    if not o or o.get("byte_idx") is None or o.get("bit_idx") is None:
+        return None
+    return (o.get("plc_id"), o.get("db_number"), int(o["byte_idx"]), int(o["bit_idx"]))
 
 
 class PLCManager:
@@ -27,48 +52,82 @@ class PLCManager:
 
     def __init__(self):
         self._running = False
-        self._plcs: dict[str, any] = {}  # plc_id -> snap7 client
+        self._plcs: dict[str, object] = {}  # plc_id -> snap7 client
+        self._plc_conn_cfg: dict[str, tuple] = {}  # plc_id -> conn params used
         self._lifebits: dict[str, LifeBit] = {}  # plc_id -> LifeBit
         self._config: dict = {"instances": {}, "default_plc_id": None}
         self._event_queues: dict = {}  # camera_id → mp.Queue
-        self._camera_states: dict[str, bool] = {}  # camera_id → person_detected
-        self._camera_labels: dict[str, str] = {}  # camera_id → last_label
         self._cameras: dict[str, dict] = {}  # camera_id → full config
         self._event_store: "EventStore | None" = None
         self._alert_callback = None
-        self._connection_statuses: dict[str, bool] = {} # plc_id -> connected
-        self._last_connect_attempt: dict[str, float] = {} # To avoid rapid retries
+        self._command_sender = None  # (camera_id, cmd_dict) -> None
+        self._connection_statuses: dict[str, bool] = {}  # plc_id -> connected
+        self._last_connect_attempt: dict[str, float] = {}  # To avoid rapid retries
         self._pending_clears: set[tuple] = set()  # (plc_id, db, byte, bit) to reset once
         self._known_output_bits: set[tuple] = set()
 
+        # Per-camera runtime state
+        self._last_event: dict[str, dict] = {}
+        self._last_event_ts: dict[str, float] = {}
+        self._last_seen_detection: dict[str, float] = {}
+        self._camera_labels: dict[str, str] = {}
+        self._stale_logged: set[str] = set()
+        self._alert_state: dict[str, bool] = {}  # what was last reported
+        self._rule_states: dict[tuple[str, str], bool] = {}  # (cam, rule) -> state
+        self._engines: dict[str, tuple[str, RuleEngine]] = {}
+        self._trigger_values: dict[tuple, bool] = {}  # (plc_id, db, byte, bit) -> value
+
+    # ------------------------------------------------------------------
+    # Configuration
+    # ------------------------------------------------------------------
+
     def set_config(self, config: dict) -> None:
         self._config = config
-        # Disconnect any PLCs that are no longer in the config or need a reset
-        current_ids = set(config.get("instances", {}).keys())
+        instances = config.get("instances", {})
         for plc_id in list(self._plcs.keys()):
-            if plc_id not in current_ids:
-                client = self._plcs.pop(plc_id)
-                self._lifebits.pop(plc_id, None)
-                # Disconnect in background to avoid blocking the API thread
-                import threading
-                def _bg_disconnect(c):
-                    try:
-                        c.disconnect()
-                    except:
-                        pass
-                threading.Thread(target=_bg_disconnect, args=(client,), daemon=True).start()
+            cfg = instances.get(plc_id)
+            new_conn = tuple(cfg.get(k) for k in _CONN_KEYS) if cfg else None
+            if new_conn != self._plc_conn_cfg.get(plc_id):
+                # Removed, disabled or connection parameters changed:
+                # drop the old connection so we never write to the old target.
+                self._drop_plc(plc_id)
+                self._last_connect_attempt.pop(plc_id, None)  # reconnect now
+
+    def _drop_plc(self, plc_id: str) -> None:
+        client = self._plcs.pop(plc_id, None)
+        self._plc_conn_cfg.pop(plc_id, None)
+        self._lifebits.pop(plc_id, None)
+        self._connection_statuses[plc_id] = False
+        for key in [k for k in self._trigger_values if k[0] == plc_id]:
+            del self._trigger_values[key]
+        if client is not None:
+            def _bg_disconnect(c):
+                try:
+                    c.disconnect()
+                except Exception:
+                    pass
+            threading.Thread(target=_bg_disconnect, args=(client,), daemon=True).start()
 
     def set_event_store(self, store: "EventStore") -> None:
         self._event_store = store
 
+    def set_command_sender(self, sender) -> None:
+        """sender(camera_id, command_dict) — used to tell cameras their alarm state."""
+        self._command_sender = sender
+
     @staticmethod
     def _output_bits(cameras: dict) -> set[tuple]:
-        """All (plc_id, db, byte, bit) targets referenced by camera configs."""
+        """All (plc_id, db, byte, bit) outputs referenced by camera configs."""
         bits = set()
         for cam in cameras.values():
             for o in cam.get("plc_outputs") or []:
-                if o.get("byte_idx") is not None and o.get("bit_idx") is not None:
-                    bits.add((o.get("plc_id"), o.get("db_number"), o["byte_idx"], o["bit_idx"]))
+                a = _addr(o)
+                if a:
+                    bits.add(a)
+            for r in (cam.get("alarm_rules") or {}).get("rules", []):
+                a = _addr(r.get("plc_output"))
+                if a:
+                    bits.add(a)
         return bits
 
     def set_cameras(self, cameras: dict) -> None:
@@ -83,25 +142,225 @@ class PLCManager:
         self._cameras = cameras
 
     def set_alert_callback(self, callback) -> None:
-        """Set async callback(event_dict) called on every detection state change."""
+        """Set callback(event_dict) called on every camera alarm state change."""
         self._alert_callback = callback
 
     def set_event_queues(self, queues: dict) -> None:
         self._event_queues = queues
-        # Preserve states for cameras that are still active
-        self._camera_states = {
-            k: v
-            for k, v in self._camera_states.items()
-            if k in queues
-        }
-        # Initialize missing cameras to False (Safe) explicitly to avoid None-flicker
-        for k in queues:
-            if k not in self._camera_states:
-                self._camera_states[k] = False
 
     def get_statuses(self) -> dict[str, bool]:
         """Returns the current connection status for all known PLCs."""
         return dict(self._connection_statuses)
+
+    def get_rule_status(self, camera_id: str) -> dict | None:
+        """Live view of a camera's rule engine (for UI)."""
+        entry = self._engines.get(camera_id)
+        if not entry:
+            return None
+        engine = entry[1]
+        return {
+            "gate_open": engine.gate_open,
+            "counts": dict(engine.last_counts),
+            "rule_states": {
+                rid: self._rule_states.get((camera_id, rid), False)
+                for rid in engine._rule_db
+            },
+        }
+
+    # ------------------------------------------------------------------
+    # Evaluation (synchronous; called every tick)
+    # ------------------------------------------------------------------
+
+    def _drain_events(self) -> None:
+        for camera_id, q in list(self._event_queues.items()):
+            try:
+                event = q.get_nowait()
+            except Empty:
+                continue
+            except (OSError, ValueError, EOFError):
+                continue  # queue closed while the camera was being stopped
+            now = time.time()
+            self._last_event[camera_id] = event
+            self._last_event_ts[camera_id] = now
+            if camera_id in self._stale_logged:
+                self._stale_logged.discard(camera_id)
+                logger.info("Camera %s is publishing events again", camera_id)
+            if event.get("is_detected"):
+                self._last_seen_detection[camera_id] = now
+                if event.get("label"):
+                    self._camera_labels[camera_id] = event["label"]
+
+            if self._event_store:
+                try:
+                    self._event_store.log(
+                        camera_id=camera_id,
+                        is_detected=bool(event.get("is_detected")),
+                        obj_count=event.get("count", 0),
+                        timestamp=event.get("timestamp"),
+                    )
+                except Exception as e:
+                    logger.error("Event store error: %s", e)
+
+    def _engine_for(self, camera_id: str, cam_cfg: dict) -> RuleEngine:
+        ar = cam_cfg.get("alarm_rules") or {}
+        key = json.dumps(ar, sort_keys=True, default=str)
+        entry = self._engines.get(camera_id)
+        if entry is None or entry[0] != key:
+            entry = (key, RuleEngine(ar))
+            self._engines[camera_id] = entry
+            for k in [k for k in self._rule_states if k[0] == camera_id]:
+                del self._rule_states[k]
+        return entry[1]
+
+    def _trigger_for(self, cam_cfg: dict) -> bool | None:
+        gate = (cam_cfg.get("alarm_rules") or {}).get("gate") or {}
+        if gate.get("mode") != "plc":
+            return None
+        a = _addr(gate.get("plc"))
+        return self._trigger_values.get(a) if a else None
+
+    def _describe_violations(self, cam_cfg: dict, event: dict | None,
+                             engine: RuleEngine, violated: list[str]) -> str:
+        zone_names = {z.get("id"): z.get("name", "?") for z in cam_cfg.get("zones") or []}
+        names = (event or {}).get("names") or {}
+        parts = []
+        for r in engine.rules:
+            if r["id"] not in violated:
+                continue
+            zone = "Tüm bölgeler" if r.get("zone_id", ALL_ZONES) == ALL_ZONES \
+                else zone_names.get(r.get("zone_id"), "?")
+            cls = names.get(int(r["class_id"]), f"ID:{r['class_id']}")
+            seen = engine.last_counts.get(r["id"], 0)
+            parts.append(f"{zone}: {cls} {r['op']} {r.get('count', 0)} (görülen {seen})")
+        return "; ".join(parts) or "Kural ihlali"
+
+    def _evaluate(self, now: float) -> None:
+        """Update every camera's alarm state and fire callbacks on change."""
+        active_ids = set(self._event_queues.keys())
+
+        for camera_id in list(active_ids | set(self._alert_state.keys())):
+            cam_cfg = self._cameras.get(camera_id) or {}
+            message, kind = None, "detection"
+
+            if camera_id not in active_ids:
+                # Camera stopped / deleted / being restarted: clear explicitly
+                self._last_event.pop(camera_id, None)
+                self._last_event_ts.pop(camera_id, None)
+                self._last_seen_detection.pop(camera_id, None)
+                self._stale_logged.discard(camera_id)
+                self._engines.pop(camera_id, None)
+                for k in [k for k in self._rule_states if k[0] == camera_id]:
+                    del self._rule_states[k]
+                state = False
+            else:
+                event = self._last_event.get(camera_id)
+                ts = self._last_event_ts.get(camera_id)
+                if ts is not None and now - ts > STALE_SECONDS:
+                    if camera_id not in self._stale_logged:
+                        self._stale_logged.add(camera_id)
+                        logger.warning(
+                            "Camera %s: no events for %.0fs, clearing its alarm state",
+                            camera_id, STALE_SECONDS,
+                        )
+                    event = None
+                    self._last_seen_detection.pop(camera_id, None)
+
+                if rules_enabled(cam_cfg):
+                    kind = "rule"
+                    engine = self._engine_for(camera_id, cam_cfg)
+                    state, rule_states, violated = engine.evaluate(
+                        event, self._trigger_for(cam_cfg), now
+                    )
+                    for rid, st in rule_states.items():
+                        self._rule_states[(camera_id, rid)] = st
+                    if state:
+                        message = self._describe_violations(cam_cfg, event, engine, violated)
+                else:
+                    if camera_id in self._engines:
+                        self._engines.pop(camera_id, None)
+                        for k in [k for k in self._rule_states if k[0] == camera_id]:
+                            del self._rule_states[k]
+                    raw = bool(event and event.get("is_detected"))
+                    ts_seen = self._last_seen_detection.get(camera_id, 0)
+                    state = raw or (now - ts_seen < OFF_DELAY_SECONDS)
+
+            prev = self._alert_state.get(camera_id)
+            if state != prev:
+                self._alert_state[camera_id] = state
+                if kind == "rule":
+                    # Camera saves snapshots while a rule alarm is active
+                    self._send_command(camera_id, {"cmd": "set_alarm", "active": state})
+                is_cold_start_false = prev is None and not state
+                if self._alert_callback and not is_cold_start_false:
+                    try:
+                        self._alert_callback({
+                            "camera_id": camera_id,
+                            "is_detected": state,
+                            "timestamp": now,
+                            "count": 1 if state else 0,
+                            "kind": kind,
+                            "label": message or self._camera_labels.get(camera_id, "Nesne"),
+                        })
+                    except Exception as e:
+                        logger.error("Alert callback error: %s", e)
+
+            if camera_id not in active_ids and not state:
+                # Cleared and reported; forget it (its outputs are written
+                # False because unknown cameras count as False).
+                self._alert_state.pop(camera_id, None)
+
+    def _send_command(self, camera_id: str, cmd: dict) -> None:
+        if self._command_sender:
+            try:
+                self._command_sender(camera_id, cmd)
+            except Exception as e:
+                logger.debug("Command to %s failed: %s", camera_id, e)
+
+    # ------------------------------------------------------------------
+    # PLC output resolution
+    # ------------------------------------------------------------------
+
+    def _plc_io_plan(self, plc_id: str):
+        """Return (aggregate_detection, outputs, trigger_addresses) for one PLC."""
+        outputs: list[tuple] = []
+        triggers: list[tuple] = []
+        aggregate = False
+
+        for cam_id, cam in self._cameras.items():
+            cam_alarm = self._alert_state.get(cam_id, False)
+            mapped = False
+
+            for o in cam.get("plc_outputs") or []:
+                if o.get("plc_id") != plc_id:
+                    continue
+                mapped = True
+                a = _addr(o)
+                if a:
+                    outputs.append((a[1], a[2], a[3], cam_alarm))
+
+            ar = cam.get("alarm_rules") or {}
+            enabled = rules_enabled(cam)
+            for r in ar.get("rules", []):
+                a = _addr(r.get("plc_output"))
+                if a and a[0] == plc_id:
+                    mapped = True
+                    val = enabled and self._rule_states.get((cam_id, r.get("id")), False)
+                    outputs.append((a[1], a[2], a[3], val))
+
+            if enabled:
+                gate = ar.get("gate") or {}
+                a = _addr(gate.get("plc")) if gate.get("mode") == "plc" else None
+                if a and a[0] == plc_id:
+                    triggers.append(a)
+
+            if mapped and cam_alarm:
+                aggregate = True
+
+        return aggregate, outputs, triggers
+
+    # ------------------------------------------------------------------
+    # Main loop
+    # ------------------------------------------------------------------
 
     async def run(self) -> None:
         """Long-running background task — call as ``asyncio.create_task``."""
@@ -109,206 +368,92 @@ class PLCManager:
         self._running = True
         interval = 1.0 / self.UPDATE_HZ
         logger.info(f"Multi-PLC Manager started (v{VERSION}) (%d Hz)", self.UPDATE_HZ)
-
-        # To prevent flickering alerts, we track "When did we last see a detection?"
-        OFF_DELAY_SECONDS = 0.8
-        # A camera that has not published any event for this long (RTSP lost,
-        # process hung) must not keep its last state forever.
-        STALE_SECONDS = 5.0
-        last_seen_detection: dict[str, float] = {}
-        last_event_ts: dict[str, float] = {}
-        stale_logged: set[str] = set()
-        alert_sent_state: dict[str, bool] = {}
+        loop = asyncio.get_running_loop()
 
         while self._running:
-            # --- 1. Drain events and update raw states ---
-            for camera_id, q in list(self._event_queues.items()):
-                try:
-                    event = q.get_nowait()
-                    new_raw_state = bool(event.get("is_detected", False))
-                    last_event_ts[camera_id] = time.time()
-                    if camera_id in stale_logged:
-                        stale_logged.discard(camera_id)
-                        logger.info("Camera %s is publishing events again", camera_id)
-
-                    if new_raw_state:
-                        last_seen_detection[camera_id] = time.time()
-
-                    self._camera_states[camera_id] = new_raw_state
-                    if new_raw_state and event.get("label"):
-                        self._camera_labels[camera_id] = event.get("label")
-
-                    if self._event_store:
-                        loop = asyncio.get_running_loop()
-                        await loop.run_in_executor(
-                            None,
-                            lambda: self._event_store.log(
-                                camera_id=camera_id,
-                                is_detected=new_raw_state,
-                                obj_count=event.get("count", 0),
-                                timestamp=event.get("timestamp"),
-                            )
-                        )
-                except Empty:
-                    pass
-                except (OSError, ValueError, EOFError):
-                    # Queue closed while the camera was being stopped/restarted
-                    pass
-
-            # --- 2. Hysteresis logic for alerts ---
+            # Event logging touches SQLite; keep it off the UI thread
+            await loop.run_in_executor(None, self._drain_events)
             now = time.time()
-            active_ids = set(self._event_queues.keys())
-            # Include cameras that are no longer running so their alarm is
-            # explicitly cleared instead of being held at the last value.
-            for camera_id in list(active_ids | set(alert_sent_state.keys())):
-                if camera_id not in active_ids:
-                    # Camera stopped / deleted / being restarted
-                    self._camera_states.pop(camera_id, None)
-                    last_seen_detection.pop(camera_id, None)
-                    last_event_ts.pop(camera_id, None)
-                    stale_logged.discard(camera_id)
-                    smoothed_state = False
-                else:
-                    ts_last_event = last_event_ts.get(camera_id)
-                    if ts_last_event is not None and now - ts_last_event > STALE_SECONDS:
-                        if camera_id not in stale_logged:
-                            stale_logged.add(camera_id)
-                            logger.warning(
-                                "Camera %s: no events for %.0fs, clearing its alarm state",
-                                camera_id, STALE_SECONDS,
-                            )
-                        self._camera_states[camera_id] = False
-                        last_seen_detection.pop(camera_id, None)
+            self._evaluate(now)
 
-                    is_currently_detected = self._camera_states.get(camera_id, False)
-                    ts_last_seen = last_seen_detection.get(camera_id, 0)
-                    smoothed_state = is_currently_detected or (now - ts_last_seen < OFF_DELAY_SECONDS)
-
-                prev_alert_state = alert_sent_state.get(camera_id)
-                if smoothed_state != prev_alert_state:
-                    alert_sent_state[camera_id] = smoothed_state
-                    is_cold_start_false = (prev_alert_state is None and not smoothed_state)
-
-                    if self._alert_callback and not is_cold_start_false:
-                        try:
-                            self._alert_callback({
-                                "camera_id": camera_id,
-                                "is_detected": smoothed_state,
-                                "timestamp": now,
-                                "count": 1 if smoothed_state else 0,
-                                "label": self._camera_labels.get(camera_id, "Nesne")
-                            })
-                        except Exception as e:
-                            logger.error("Alert callback error: %s", e)
-
-                if camera_id not in active_ids and not smoothed_state:
-                    # Cleared and reported; forget it (update_plc treats
-                    # unknown cameras as False, so its PLC bit is reset too).
-                    alert_sent_state.pop(camera_id, None)
-
-            # --- 3. Drive PLCs (Multi-instance) ---
             if SNAP7_AVAILABLE:
-                instances = self._config.get("instances", {})
-                loop = asyncio.get_running_loop()
-
-                for plc_id, plc_cfg in instances.items():
-                    if not plc_cfg.get("enabled"):
-                        self._connection_statuses[plc_id] = False
-                        continue
-
-                    # Connect if needed, but don't block other PLCs
-                    if plc_id not in self._plcs:
-                        # Avoid hammering unreachable PLCs
-                        last_attempt = self._last_connect_attempt.get(plc_id, 0)
-                        if now - last_attempt < 30.0:  # Retry every 30s
-                            continue
-
-                        self._last_connect_attempt[plc_id] = now
-
-                        # Background connection task to avoid blocking the main loop
-                        async def _connect_task(pid, cfg):
-                            try:
-                                client = await loop.run_in_executor(
-                                    None, lambda: connect_plc(cfg)
-                                )
-                                if client:
-                                    self._plcs[pid] = client
-                                    self._lifebits[pid] = LifeBit()
-                                    self._connection_statuses[pid] = True
-                                else:
-                                    self._connection_statuses[pid] = False
-                            except Exception as e:
-                                logger.error("PLC %s connection failed: %s", pid, e)
-                                self._connection_statuses[pid] = False
-
-                        asyncio.create_task(_connect_task(plc_id, plc_cfg))
-                        continue
-
-                    # Write to PLC
-                    plc_client = self._plcs.get(plc_id)
-                    if plc_client:
-                        try:
-                            lifebit = self._lifebits[plc_id]
-
-                            # --- Aggregation logic for this PLC (Many-to-Many) ---
-                            # A camera impacts this PLC if:
-                            # 1. It is explicitly mapped inside the PLC's config (Backward matching)
-                            # 2. It has an output entry in ITS OWN CONFIG targeting this PLC
-
-                            mapped_cam_ids = set()
-
-                            # Camera-side outputs (Many-to-Many)
-                            for cam_id, cam_cfg in self._cameras.items():
-                                outputs = cam_cfg.get("plc_outputs") or []
-                                if any(o.get("plc_id") == plc_id for o in outputs):
-                                    mapped_cam_ids.add(cam_id)
-
-                            # Aggregate person detection for ONLY these cameras
-                            any_triggered_for_plc = any(
-                                alert_sent_state.get(cid, False)
-                                for cid in mapped_cam_ids
-                            )
-
-                            clears = [
-                                (db, byte_idx, bit_idx)
-                                for (pid, db, byte_idx, bit_idx) in self._pending_clears
-                                if pid == plc_id
-                            ]
-
-                            loop = asyncio.get_running_loop()
-                            await loop.run_in_executor(
-                                None,
-                                lambda: update_plc(
-                                    plc_client,
-                                    plc_cfg,
-                                    lifebit.toggle(),
-                                    any_triggered_for_plc,
-                                    alert_sent_state,
-                                    cameras_cfg=self._cameras,
-                                    clear_bits=clears,
-                                )
-                            )
-                            # Written successfully; no need to clear again
-                            self._pending_clears -= {
-                                (plc_id, db, b, bit) for (db, b, bit) in clears
-                            }
-                        except Exception as e:
-                            logger.error("PLC %s write error: %s", plc_id, e)
-                            self._connection_statuses[plc_id] = False
-                            # Remove so it tries to reconnect next tick
-                            try:
-                                plc_client.disconnect()
-                            except:
-                                pass
-                            self._plcs.pop(plc_id, None)
+                await self._drive_plcs(loop, now)
 
             await asyncio.sleep(interval)
 
+    async def _drive_plcs(self, loop, now: float) -> None:
+        instances = self._config.get("instances", {})
+        for plc_id, plc_cfg in instances.items():
+            if not plc_cfg.get("enabled"):
+                if plc_id in self._plcs:
+                    self._drop_plc(plc_id)
+                self._connection_statuses[plc_id] = False
+                continue
+
+            if plc_id not in self._plcs:
+                # Avoid hammering unreachable PLCs
+                if now - self._last_connect_attempt.get(plc_id, 0) < 30.0:
+                    continue
+                self._last_connect_attempt[plc_id] = now
+                asyncio.create_task(self._connect(loop, plc_id, dict(plc_cfg)))
+                continue
+
+            plc_client = self._plcs[plc_id]
+            lifebit = self._lifebits[plc_id]
+            aggregate, outputs, triggers = self._plc_io_plan(plc_id)
+            clears = [
+                (db, byte_idx, bit_idx)
+                for (pid, db, byte_idx, bit_idx) in self._pending_clears
+                if pid == plc_id
+            ]
+            trig_addrs = [(a[1], a[2], a[3]) for a in triggers]
+
+            def _io():
+                values = read_bits(plc_client, plc_cfg, trig_addrs) if trig_addrs else {}
+                update_plc(plc_client, plc_cfg, lifebit.toggle(), aggregate,
+                           outputs=outputs, clear_bits=clears)
+                return values
+
+            try:
+                values = await loop.run_in_executor(None, _io)
+                for (db, b, bit), v in values.items():
+                    self._trigger_values[(plc_id, db, b, bit)] = v
+                self._pending_clears -= {(plc_id, db, b, bit) for (db, b, bit) in clears}
+                self._connection_statuses[plc_id] = True
+            except Exception as e:
+                logger.error("PLC %s I/O error: %s", plc_id, e)
+                # Drop so it reconnects; trigger values become unknown
+                # (gate closed) instead of keeping a stale "1".
+                self._drop_plc(plc_id)
+
+    async def _connect(self, loop, plc_id: str, cfg: dict) -> None:
+        try:
+            client = await loop.run_in_executor(None, lambda: connect_plc(cfg))
+        except Exception as e:
+            logger.error("PLC %s connection failed: %s", plc_id, e)
+            client = None
+        current = self._config.get("instances", {}).get(plc_id)
+        conn = tuple(cfg.get(k) for k in _CONN_KEYS)
+        if client and current and tuple(current.get(k) for k in _CONN_KEYS) == conn:
+            self._plcs[plc_id] = client
+            self._plc_conn_cfg[plc_id] = conn
+            self._lifebits[plc_id] = LifeBit()
+            self._connection_statuses[plc_id] = True
+        else:
+            # Failed, or config changed while connecting
+            self._connection_statuses[plc_id] = False
+            if client:
+                try:
+                    client.disconnect()
+                except Exception:
+                    pass
+
     def stop(self) -> None:
         self._running = False
-        for plc_id, client in self._plcs.items():
+        for client in self._plcs.values():
             try:
                 client.disconnect()
             except Exception:
                 pass
         self._plcs.clear()
+        self._plc_conn_cfg.clear()

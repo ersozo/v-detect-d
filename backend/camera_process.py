@@ -15,6 +15,7 @@ import multiprocessing
 import os
 import sys
 import time
+from collections import Counter
 from datetime import datetime
 from queue import Empty, Full
 
@@ -143,7 +144,7 @@ def _compute_roi(roi_points: list[dict] | None):
 
 
 def _compute_zones(zones: list[dict] | None):
-    """Convert zone dicts into a list of (name, severity, polygon, bbox)."""
+    """Convert zone dicts into a list of (id, name, severity, polygon, bbox)."""
     if not zones:
         return []
     result = []
@@ -158,6 +159,7 @@ def _compute_zones(zones: list[dict] | None):
         ys = [p["y"] for p in points]
         bbox = {"x": min(xs), "y": min(ys), "x2": max(xs), "y2": max(ys)}
         result.append((
+            z.get("id") or f"zone{len(result)}",
             z.get("name", f"Zone {len(result)+1}"),
             z.get("severity", "warning"),
             polygon,
@@ -207,6 +209,7 @@ class CameraProcess(multiprocessing.Process):
         crop_y: int = 0,
         crop_w: int = 0,
         crop_h: int = 0,
+        rules_mode: bool = False,
     ):
         super().__init__(daemon=True, name=f"Camera-{camera_id}")
         self.camera_id = camera_id
@@ -225,6 +228,11 @@ class CameraProcess(multiprocessing.Process):
         self.crop_y = crop_y
         self.crop_w = crop_w
         self.crop_h = crop_h
+        # When alarm rules are active the main process decides what an alarm
+        # is; it tells us via "set_alarm" so snapshots follow rule alarms
+        # instead of every detection.
+        self.rules_mode = rules_mode
+        self.external_alarm = False
         # IPC channels
         self.frame_queue = frame_queue
         self.event_queue = event_queue
@@ -272,6 +280,13 @@ class CameraProcess(multiprocessing.Process):
         roi_polygon, roi_bbox = _compute_roi(self.roi)
         zone_data = _compute_zones(self.zones)
 
+        def _labels():
+            return {
+                int(c): translate_label(class_names[c]) if c in class_names else f"ID:{c}"
+                for c in self.detect_classes
+            }
+        class_label_cache = _labels()
+
         os.makedirs(self.img_path, exist_ok=True)
 
         if self.data_collection and self.data_collection.get("enabled"):
@@ -284,9 +299,12 @@ class CameraProcess(multiprocessing.Process):
 
         while not self.stop_event.is_set():
             # --- control commands (non-blocking) ---
+            prev_classes = self.detect_classes
             roi_polygon, roi_bbox, zone_data = self._process_commands(
                 capture, detector, roi_polygon, roi_bbox, zone_data
             )
+            if self.detect_classes is not prev_classes:
+                class_label_cache = _labels()
 
             # --- capture ---
             frame = capture.read()
@@ -309,7 +327,7 @@ class CameraProcess(multiprocessing.Process):
 
             if should_detect:
                 if zone_data:
-                    all_bboxes = [z[3] for z in zone_data]
+                    all_bboxes = [z[4] for z in zone_data]
                     merged_bbox = _merge_bboxes(all_bboxes) if all_bboxes else None
                     raw_dets = detector.detect(
                         frame, None, merged_bbox, self.detect_classes
@@ -318,12 +336,13 @@ class CameraProcess(multiprocessing.Process):
                     for det in raw_dets:
                         cx = (det["x1"] + det["x2"]) // 2
                         cy = (det["y1"] + det["y2"]) // 2
-                        in_any_zone = False
-                        for _name, _sev, poly, _bb in zone_data:
-                            if cv2.pointPolygonTest(poly, (float(cx), float(cy)), False) >= 0:
-                                in_any_zone = True
-                                break
-                        det["in_roi"] = in_any_zone
+                        # A detection counts in every zone that contains its
+                        # centre (zones may overlap).
+                        det["zones"] = [
+                            zid for zid, _n, _s, poly, _bb in zone_data
+                            if cv2.pointPolygonTest(poly, (float(cx), float(cy)), False) >= 0
+                        ]
+                        det["in_roi"] = bool(det["zones"])
                         last_detections.append(det)
                 else:
                     last_detections = detector.detect(
@@ -337,7 +356,7 @@ class CameraProcess(multiprocessing.Process):
             display = frame.copy()
             _draw_detections(display, last_detections, class_names, self.blur_faces)
             if zone_data:
-                for i, (zname, zsev, zpoly, _zbb) in enumerate(zone_data):
+                for i, (_zid, zname, zsev, zpoly, _zbb) in enumerate(zone_data):
                     # Default color from list
                     color = ZONE_COLORS[i % len(ZONE_COLORS)]
 
@@ -375,6 +394,13 @@ class CameraProcess(multiprocessing.Process):
                 cls_id = detected_objs[0].get("class_id", 0)
                 main_label = translate_label(class_names.get(cls_id, "Nesne"))
 
+            # Per-zone / per-class counts for alarm rules
+            all_counts = Counter(d.get("class_id", 0) for d in detected_objs)
+            zone_counts = {zid: Counter() for zid, *_ in zone_data}
+            for d in detected_objs:
+                for zid in d.get("zones", ()):
+                    zone_counts[zid][d.get("class_id", 0)] += 1
+
             _put_leaky(self.frame_queue, frame_bytes)
             _put_leaky(
                 self.event_queue,
@@ -384,12 +410,19 @@ class CameraProcess(multiprocessing.Process):
                     "count": len(detected_objs),
                     "label": main_label,
                     "timestamp": time.time(),
+                    # False when counts are meaningless (AI paused for data
+                    # collection, model failed to load) -> rules must not fire
+                    "evaluated": (not is_collecting) and detector.is_ready(),
+                    "all_counts": dict(all_counts),
+                    "zone_counts": {k: dict(v) for k, v in zone_counts.items()},
+                    "names": class_label_cache,
                 },
             )
 
             # --- save capture (throttle to 1 per second) ---
             now = time.time()
-            if detection_active and should_detect and now - last_save_ts >= 1.0:
+            snapshot_trigger = self.external_alarm if self.rules_mode else detection_active
+            if snapshot_trigger and should_detect and now - last_save_ts >= 1.0:
                 last_save_ts = now
                 try:
                     date_str = datetime.fromtimestamp(now).strftime("%y.%m.%d")
@@ -526,6 +559,13 @@ class CameraProcess(multiprocessing.Process):
                         self.crop_w = cmd["crop_w"]
                     if "crop_h" in cmd:
                         self.crop_h = cmd["crop_h"]
+                    if "rules_mode" in cmd:
+                        self.rules_mode = bool(cmd["rules_mode"])
+                        if not self.rules_mode:
+                            self.external_alarm = False
+
+                elif action == "set_alarm":
+                    self.external_alarm = bool(cmd.get("active", False))
 
                 elif action == "update_quality":
                     if "quality" in cmd:
@@ -554,7 +594,7 @@ class CameraProcess(multiprocessing.Process):
                         draw = cmd.get("draw", True)
                         if draw:
                             if zone_data:
-                                for i, (zn, zs, zp, _) in enumerate(zone_data):
+                                for i, (_zid, zn, zs, zp, _) in enumerate(zone_data):
                                     c = ZONE_COLORS[i % len(ZONE_COLORS)]
                                     if zs == "danger":
                                         c = (0, 0, 255)

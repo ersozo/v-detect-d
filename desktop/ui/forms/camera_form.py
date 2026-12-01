@@ -2,7 +2,7 @@ import time
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel,
     QLineEdit, QPushButton, QComboBox, QCheckBox, QMessageBox, QGroupBox, QSpinBox,
-    QDoubleSpinBox, QListWidget, QListWidgetItem, QColorDialog
+    QDoubleSpinBox, QColorDialog, QTableWidget, QTableWidgetItem, QHeaderView
 )
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
@@ -13,7 +13,7 @@ class CameraFormDialog(QDialog):
     def __init__(self, parent=None, camera_id=None):
         super().__init__(parent)
         self.setWindowTitle("Kamera Ayarları")
-        self.setMinimumWidth(1050)
+        self.setMinimumWidth(1180)
         self.camera_id = camera_id
         self.is_adding = camera_id is None
 
@@ -89,6 +89,10 @@ class CameraFormDialog(QDialog):
         self.roi_btn.clicked.connect(self.open_roi_editor)
         ai_layout.addWidget(self.roi_btn, 5, 0, 1, 2)
 
+        self.rules_btn = QPushButton("Alarm Kuralı Ayarla")
+        self.rules_btn.clicked.connect(self.open_alarm_rules)
+        ai_layout.addWidget(self.rules_btn, 6, 0, 1, 2)
+
         cols_layout.addWidget(ai_group)
 
         # Column 3: Image Settings Group (Görüntü Ayarları)
@@ -143,9 +147,17 @@ class CameraFormDialog(QDialog):
         # Column 4: PLC Settings Group
         plc_group = QGroupBox("PLC Ayarları")
         plc_layout = QVBoxLayout(plc_group)
-        self.plc_list = QListWidget()
-        plc_layout.addWidget(QLabel("Alarm seçilen PLC'lere gönderilir:"))
-        plc_layout.addWidget(self.plc_list)
+        self.plc_table = QTableWidget(0, 4)
+        self.plc_table.setHorizontalHeaderLabels(["PLC", "DB", "Byte", "Bit"])
+        hdr = self.plc_table.horizontalHeader()
+        hdr.setSectionResizeMode(0, QHeaderView.Stretch)
+        for col in (1, 2, 3):
+            hdr.setSectionResizeMode(col, QHeaderView.ResizeToContents)
+        self.plc_table.setMinimumWidth(400)
+        self.plc_table.verticalHeader().setVisible(False)
+        plc_layout.addWidget(QLabel("Alarm işaretli PLC'lere gönderilir.\n"
+                                    "Byte 'Yok' ise sadece PLC'nin ortak tespit biti kullanılır."))
+        plc_layout.addWidget(self.plc_table)
         cols_layout.addWidget(plc_group)
 
         # Bottom Buttons
@@ -191,18 +203,34 @@ class CameraFormDialog(QDialog):
         self.crop_w_input.setValue(int(d.get("crop_w")))
         self.crop_h_input.setValue(int(d.get("crop_h")))
 
-        # PLC checklist
-        self.plc_list.clear()
-        current_plc_outputs = d.get("plc_outputs") or []
-        mapped_plc_ids = [o.get("plc_id") for o in current_plc_outputs if isinstance(o, dict) and o.get("plc_id")]
+        # PLC outputs: checkbox per PLC + optional camera-specific bit
+        self.plc_table.setRowCount(0)
+        outputs = {o.get("plc_id"): o for o in (d.get("plc_outputs") or [])
+                   if isinstance(o, dict) and o.get("plc_id")}
         instances = AppState.plc_config.get("instances", {})
         for plc_id, plc_cfg in instances.items():
-            item = QListWidgetItem(plc_cfg.get("name", plc_id))
-            item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
-            check_state = Qt.Checked if plc_id in mapped_plc_ids else Qt.Unchecked
-            item.setCheckState(check_state)
+            row = self.plc_table.rowCount()
+            self.plc_table.insertRow(row)
+            out = outputs.get(plc_id)
+            item = QTableWidgetItem(plc_cfg.get("name", plc_id))
+            item.setFlags((item.flags() | Qt.ItemIsUserCheckable) & ~Qt.ItemIsEditable)
+            item.setCheckState(Qt.Checked if out else Qt.Unchecked)
             item.setData(Qt.UserRole, plc_id)
-            self.plc_list.addItem(item)
+            self.plc_table.setItem(row, 0, item)
+
+            db = QSpinBox(); db.setRange(0, 65535); db.setSpecialValueText("PLC")
+            db.setToolTip("PLC = PLC ayarlarındaki DB numarası")
+            byte = QSpinBox(); byte.setRange(-1, 65535); byte.setSpecialValueText("Yok")
+            bit = QSpinBox(); bit.setRange(0, 7)
+            if out:
+                db.setValue(out.get("db_number") or 0)
+                byte.setValue(out["byte_idx"] if out.get("byte_idx") is not None else -1)
+                bit.setValue(out.get("bit_idx") or 0)
+            else:
+                byte.setValue(-1)
+            self.plc_table.setCellWidget(row, 1, db)
+            self.plc_table.setCellWidget(row, 2, byte)
+            self.plc_table.setCellWidget(row, 3, bit)
 
     def save(self):
         try:
@@ -242,14 +270,17 @@ class CameraFormDialog(QDialog):
                 "zones": self.existing_data.get("zones", None)
             })
 
-            existing_data_outputs = self.existing_data.get("plc_outputs") or []
-            existing_outputs = {o["plc_id"]: o for o in existing_data_outputs if isinstance(o, dict) and "plc_id" in o}
-            for i in range(self.plc_list.count()):
-                item = self.plc_list.item(i)
-                if item.checkState() == Qt.Checked:
-                    plc_id = item.data(Qt.UserRole)
-                    if plc_id in existing_outputs: cam_data["plc_outputs"].append(existing_outputs[plc_id])
-                    else: cam_data["plc_outputs"].append({"plc_id": plc_id})
+            for row in range(self.plc_table.rowCount()):
+                item = self.plc_table.item(row, 0)
+                if item.checkState() != Qt.Checked:
+                    continue
+                byte_idx = self.plc_table.cellWidget(row, 2).value()
+                cam_data["plc_outputs"].append({
+                    "plc_id": item.data(Qt.UserRole),
+                    "db_number": self.plc_table.cellWidget(row, 1).value() or None,
+                    "byte_idx": byte_idx if byte_idx >= 0 else None,
+                    "bit_idx": self.plc_table.cellWidget(row, 3).value() if byte_idx >= 0 else None,
+                })
 
             # Validate and generate URL via Pydantic model
             cfg = CameraConfig(**cam_data)
@@ -287,18 +318,7 @@ class CameraFormDialog(QDialog):
                         AppState.process_mgr.stop_camera(req_id)
                         AppState.process_mgr.start_camera(cam_data)
                     else:
-                        AppState.process_mgr.send_command(req_id, {
-                            "cmd": "update_config",
-                            "confidence": cam_data["confidence"],
-                            "frame_skip": cam_data["frame_skip"],
-                            "blur_faces": cam_data["blur_faces"],
-                            "detect_classes": cam_data["detect_classes"],
-                            "crop_enabled": cam_data["crop_enabled"],
-                            "crop_x": cam_data["crop_x"],
-                            "crop_y": cam_data["crop_y"],
-                            "crop_w": cam_data["crop_w"],
-                            "crop_h": cam_data["crop_h"],
-                        })
+                        AppState.process_mgr.push_runtime_config(cam_data)
             AppState.plc_mgr.set_event_queues(AppState.process_mgr.event_queues)
             self.accept()
         except Exception as e:
@@ -312,6 +332,11 @@ class CameraFormDialog(QDialog):
             self.roi_btn.setText("Bölge Düzenle")
         else:
             self.roi_btn.setText("Bölge Seç")
+        ar = d.get("alarm_rules") or {}
+        if ar.get("enabled") and ar.get("rules"):
+            self.rules_btn.setText(f"Alarm Kuralı Ayarla ({len(ar['rules'])} kural aktif)")
+        else:
+            self.rules_btn.setText("Alarm Kuralı Ayarla")
 
     def open_roi_editor(self):
         if self.is_adding:
@@ -324,6 +349,16 @@ class CameraFormDialog(QDialog):
             if self.camera_id in AppState.cameras:
                 self.existing_data = AppState.cameras[self.camera_id]
                 self.update_roi_btn_text()
+
+    def open_alarm_rules(self):
+        if self.is_adding:
+            QMessageBox.information(self, "Bilgi", "Alarm kuralı için önce kamerayı kaydedin.")
+            return
+        from desktop.ui.forms.alarm_rule_form import AlarmRuleDialog
+        dialog = AlarmRuleDialog(self, camera_id=self.camera_id)
+        if dialog.exec() and self.camera_id in AppState.cameras:
+            self.existing_data = AppState.cameras[self.camera_id]
+            self.update_roi_btn_text()
 
     def open_crop_visualizer(self):
         if self.is_adding:

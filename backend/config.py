@@ -6,6 +6,7 @@ import os
 import shutil
 import tempfile
 import time
+import uuid
 
 logger = logging.getLogger(__name__)
 
@@ -110,6 +111,17 @@ def _preserve_copy(path: str, tag: str) -> None:
         logger.error("Could not back up %s: %s", path, e)
 
 
+def new_id(prefix: str) -> str:
+    return f"{prefix}_{uuid.uuid4().hex[:8]}"
+
+
+def ensure_zone_ids(zones: list | None) -> None:
+    """Give every zone a stable id (alarm rules reference zones by id)."""
+    for z in zones or []:
+        if isinstance(z, dict) and not z.get("id"):
+            z["id"] = new_id("z")
+
+
 # --- Camera config ---
 def load_cameras() -> dict[str, dict]:
     from backend.models import CameraConfig
@@ -126,6 +138,7 @@ def load_cameras() -> dict[str, dict]:
     invalid = 0
     for cam_id, cam_data in data.items():
         try:
+            ensure_zone_ids(cam_data.get("zones"))
             # Validate and apply defaults via Pydantic
             cfg = CameraConfig(**cam_data)
             dump = cfg.model_dump()

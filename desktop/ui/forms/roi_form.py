@@ -5,10 +5,11 @@ from PySide6.QtWidgets import (
     QPushButton, QComboBox, QWidget, QListWidget, QListWidgetItem,
     QMessageBox, QSplitter
 )
-from PySide6.QtCore import Qt, Signal, Slot, QPointF
+from PySide6.QtCore import Qt, Signal, QPointF
 from PySide6.QtGui import QPainter, QColor, QPen, QImage, QPolygonF
 
 from desktop.core.app_state import AppState
+from backend.config import new_id, ensure_zone_ids
 
 class RoiCanvasWidget(QWidget):
     point_added = Signal(QPointF)
@@ -198,9 +199,11 @@ class RoiEditorDialog(QDialog):
         self.zones = []
         cam_data = AppState.cameras.get(self.camera_id, {})
         if cam_data.get("zones"):
-            self.zones = list(cam_data["zones"])
+            self.zones = [dict(z) for z in cam_data["zones"]]
+            ensure_zone_ids(self.zones)
         elif cam_data.get("roi"):
             self.zones = [{
+                "id": new_id("z"),
                 "name": "Main Zone",
                 "points": cam_data["roi"],
                 "severity": "warning"
@@ -294,6 +297,7 @@ class RoiEditorDialog(QDialog):
         name = self.z_name_in.text() or f"Bolge {len(self.zones)+1}"
 
         self.zones.append({
+            "id": new_id("z"),
             "name": name,
             "points": points,
             "severity": self.z_sev_cb.currentData()
@@ -308,6 +312,20 @@ class RoiEditorDialog(QDialog):
         if not sel:
             return
         idx = sel[0].data(Qt.UserRole)
+        zone_id = self.zones[idx].get("id")
+        cam = AppState.cameras.get(self.camera_id, {})
+        rules = (cam.get("alarm_rules") or {}).get("rules", [])
+        gate = (cam.get("alarm_rules") or {}).get("gate") or {}
+        used = sum(1 for r in rules if r.get("zone_id") == zone_id) + (gate.get("zone_id") == zone_id)
+        if used:
+            reply = QMessageBox.question(
+                self, "Uyarı",
+                f"Bu bölge {used} alarm kuralında kullanılıyor. Silinirse bu kurallar "
+                "değerlendirilmez (alarm üretmez). Yine de silinsin mi?",
+                QMessageBox.Yes | QMessageBox.No,
+            )
+            if reply != QMessageBox.Yes:
+                return
         del self.zones[idx]
         self.update_zone_list()
 

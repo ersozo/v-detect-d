@@ -23,3 +23,4 @@ class AppState:
         cls.plc_mgr.set_config(cls.plc_config)
         cls.plc_mgr.set_cameras(cls.cameras)
         cls.plc_mgr.set_event_store(cls.event_store)
+        cls.plc_mgr.set_command_sender(cls.process_mgr.send_command)

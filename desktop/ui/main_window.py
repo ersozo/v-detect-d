@@ -11,7 +11,7 @@ from desktop.core.app_state import AppState
 from desktop.ui.camera_widget import CameraCard
 
 from desktop.ui.forms.camera_form import CameraFormDialog
-from desktop.ui.forms.plc_form import PLCFormDialog, PLCManagerDialog
+from desktop.ui.forms.plc_form import PLCManagerDialog
 from backend.config import CAPTURES_DIR
 from backend.version import VERSION
 
@@ -102,6 +102,7 @@ class MainWindow(QMainWindow):
         self.sidebar_layout.addLayout(self.sidebar_header)
 
         self.event_list = QListWidget()
+        self.event_list.setWordWrap(True)
         self.event_list.setStyleSheet("""
             QListWidget { background: transparent; border: none; color: #d1d5db; }
             QListWidget::item { border-bottom: 1px solid #374151; padding: 8px; }
@@ -145,7 +146,10 @@ class MainWindow(QMainWindow):
     def add_event_item(self, event):
         cam_name = AppState.cameras.get(event['camera_id'], {}).get('name', event['camera_id'])
         ts = QDateTime.fromSecsSinceEpoch(int(event['timestamp'])).toString("HH:mm:ss")
-        text = f"[{ts}] {cam_name}\n{event.get('label', 'Nesne')} Tespit Edildi"
+        if event.get("kind") == "rule":
+            text = f"[{ts}] {cam_name}\nKural İhlali: {event.get('label', '')}"
+        else:
+            text = f"[{ts}] {cam_name}\n{event.get('label', 'Nesne')} Tespit Edildi"
 
         item = QListWidgetItem(text)
         item.setData(Qt.UserRole, {"ts": event['timestamp'], "cam_id": event['camera_id']})

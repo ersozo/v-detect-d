@@ -3,7 +3,7 @@
 import urllib.parse
 from typing import Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 
 class DataCollectionConfig(BaseModel):
@@ -11,6 +11,62 @@ class DataCollectionConfig(BaseModel):
     enabled: bool = False
     mode: str = "frames"  # 'frames' or 'video'
     interval: int = 5     # Every Nth frame
+
+
+class PLCBitAddress(BaseModel):
+    """A single bit in a PLC data block (db_number None = PLC's default DB)."""
+    plc_id: str
+    db_number: Optional[int] = Field(default=None, ge=0)
+    byte_idx: int = Field(ge=0)
+    bit_idx: int = Field(ge=0, le=7)
+
+
+class AlarmGate(BaseModel):
+    """When the alarm rules are evaluated."""
+    mode: str = "always"  # 'always' | 'anchor' | 'plc'
+    zone_id: str = "*"
+    class_id: int = Field(default=0, ge=0)
+    min_count: int = Field(default=1, ge=1)
+    plc: Optional[PLCBitAddress] = None
+
+    @field_validator("mode")
+    @classmethod
+    def _mode(cls, v):
+        if v not in ("always", "anchor", "plc"):
+            raise ValueError(f"Geçersiz değerlendirme modu: {v}")
+        return v
+
+
+class AlarmRule(BaseModel):
+    """Alarm condition: count of *class_id* in *zone_id* compared with *count*."""
+    id: str
+    zone_id: str = "*"  # '*' = all zones / whole frame
+    class_id: int = Field(ge=0)
+    op: str = "<"
+    count: int = Field(default=1, ge=0)
+    plc_output: Optional[PLCBitAddress] = None
+
+    @field_validator("op")
+    @classmethod
+    def _op(cls, v):
+        if v not in ("<", "<=", "==", "!=", ">=", ">"):
+            raise ValueError(f"Geçersiz karşılaştırma: {v}")
+        return v
+
+
+class AlarmRuleSet(BaseModel):
+    enabled: bool = False
+    logic: str = "and"  # 'and' | 'or'
+    hold_ms: int = Field(default=1000, ge=0, le=60000)
+    gate: AlarmGate = Field(default_factory=AlarmGate)
+    rules: list[AlarmRule] = []
+
+    @field_validator("logic")
+    @classmethod
+    def _logic(cls, v):
+        if v not in ("and", "or"):
+            raise ValueError(f"Geçersiz kural mantığı: {v}")
+        return v
 
 
 class CameraConfig(BaseModel):
@@ -38,6 +94,7 @@ class CameraConfig(BaseModel):
     alarm_color: str = "#10B981"
     data_collection: Optional[DataCollectionConfig] = None
     plc_outputs: Optional[list["CameraPLCOutput"]] = None
+    alarm_rules: Optional[AlarmRuleSet] = None
 
     def get_rtsp_url(self) -> str:
         user = urllib.parse.quote(self.username) if self.username else ""
@@ -88,11 +145,11 @@ class PLCCameraMapping(BaseModel):
 
 
 class CameraPLCOutput(BaseModel):
-    """Links a camera to a specific PLC and its bit address."""
+    """Links a camera to a specific PLC and (optionally) its own bit address."""
     plc_id: str
-    db_number: Optional[int] = None
-    byte_idx: Optional[int] = None
-    bit_idx: Optional[int] = None
+    db_number: Optional[int] = Field(default=None, ge=0)
+    byte_idx: Optional[int] = Field(default=None, ge=0)
+    bit_idx: Optional[int] = Field(default=None, ge=0, le=7)
 
 
 class PLCInstance(BaseModel):
