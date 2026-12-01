@@ -31,6 +31,11 @@ class PlcBitEditor(QWidget):
         self.db.setPrefix("DB "); self.db.setToolTip("0 = PLC ayarlarındaki DB numarası")
         self.byte = QSpinBox(); self.byte.setRange(0, 65535); self.byte.setPrefix("Byte ")
         self.bit = QSpinBox(); self.bit.setRange(0, 7); self.bit.setPrefix("Bit ")
+        # Compact fixed widths so the table keeps room for the live column
+        self.plc_combo.setFixedWidth(130)
+        self.db.setFixedWidth(80)
+        self.byte.setFixedWidth(80)
+        self.bit.setFixedWidth(60)
         for w in (self.plc_combo, self.db, self.byte, self.bit):
             lay.addWidget(w)
         self.plc_combo.currentIndexChanged.connect(self._sync)
@@ -152,9 +157,11 @@ class AlarmRuleDialog(QDialog):
             ["Bölge", "Sınıf ID", "Koşul", "Adet", "Kurala özel PLC biti (isteğe bağlı)", "Canlı"]
         )
         hdr = self.table.horizontalHeader()
-        hdr.setSectionResizeMode(COL_PLC, QHeaderView.Stretch)
-        for c in (COL_ZONE, COL_CLASS, COL_OP, COL_COUNT, COL_LIVE):
+        for c in (COL_ZONE, COL_CLASS, COL_OP, COL_COUNT, COL_PLC):
             hdr.setSectionResizeMode(c, QHeaderView.ResizeToContents)
+        # Live status gets the remaining width
+        hdr.setSectionResizeMode(COL_LIVE, QHeaderView.Stretch)
+        hdr.setMinimumSectionSize(60)
         self.table.verticalHeader().setDefaultSectionSize(34)
         rl.addWidget(self.table)
 

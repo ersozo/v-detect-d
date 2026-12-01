@@ -232,7 +232,7 @@ class PLCManager:
             cls = names.get(int(r["class_id"]), f"ID:{r['class_id']}")
             seen = engine.last_counts.get(r["id"], 0)
             parts.append(f"{zone}: {cls} {r['op']} {r.get('count', 0)} (görülen {seen})")
-        return "; ".join(parts) or "Kural ihlali"
+        return "; ".join(parts) or "Alarm kuralı"
 
     def _evaluate(self, now: float) -> None:
         """Update every camera's alarm state and fire callbacks on change."""

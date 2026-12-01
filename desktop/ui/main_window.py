@@ -147,7 +147,8 @@ class MainWindow(QMainWindow):
         cam_name = AppState.cameras.get(event['camera_id'], {}).get('name', event['camera_id'])
         ts = QDateTime.fromSecsSinceEpoch(int(event['timestamp'])).toString("HH:mm:ss")
         if event.get("kind") == "rule":
-            text = f"[{ts}] {cam_name}\nKural İhlali: {event.get('label', '')}"
+            # e.g. "Gövde: Vida < 4 (görülen 2)"
+            text = f"[{ts}] {cam_name}\n{event.get('label', '')}"
         else:
             text = f"[{ts}] {cam_name}\n{event.get('label', 'Nesne')} Tespit Edildi"
 
