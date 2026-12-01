@@ -313,13 +313,14 @@ class RoiEditorDialog(QDialog):
 
     def fetch_preview(self):
         import asyncio
-        import qasync
 
         async def do_fetch():
-            AppState.process_mgr.send_command(self.camera_id, {"cmd": "get_frame"})
-            buf = await AppState.process_mgr.get_response(self.camera_id, timeout=5.0)
-            if buf:
-                self.canvas.set_image(buf)
+            buf = await AppState.process_mgr.request_frame(self.camera_id, draw=True, timeout=5.0)
+            try:
+                if buf:
+                    self.canvas.set_image(buf)
+            except RuntimeError:
+                pass  # dialog was closed before the frame arrived
 
         asyncio.create_task(do_fetch())
 

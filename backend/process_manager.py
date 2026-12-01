@@ -26,6 +26,7 @@ class ProcessManager:
         self.response_queues: dict[str, multiprocessing.Queue] = {}
         self.stop_events: dict[str, multiprocessing.Event] = {}
         self._camera_configs: dict[str, dict] = {}
+        self._req_counter = 0
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -174,19 +175,53 @@ class ProcessManager:
         if q is not None:
             q.put(command)
 
-    async def get_response(
-        self, camera_id: str, timeout: float = 5.0
+    async def request_frame(
+        self, camera_id: str, draw: bool = True, timeout: float = 5.0
     ) -> bytes | None:
+        """Ask the camera process for a single JPEG frame.
+
+        Each request carries a unique id; replies left over from earlier
+        timed-out requests are discarded instead of being returned.
+        """
         q = self.response_queues.get(camera_id)
-        if q is None:
+        if q is None or camera_id not in self.control_queues:
             return None
-        loop = asyncio.get_event_loop()
-        try:
-            return await loop.run_in_executor(
-                None, lambda: q.get(timeout=timeout)
-            )
-        except Empty:
-            return None
+
+        # Drop any stale replies before issuing a new request
+        while True:
+            try:
+                q.get_nowait()
+            except Empty:
+                break
+            except (OSError, ValueError):
+                return None
+
+        self._req_counter += 1
+        req_id = self._req_counter
+        self.send_command(camera_id, {"cmd": "get_frame", "draw": draw, "req_id": req_id})
+
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+
+        def _wait(remaining: float):
+            try:
+                return q.get(timeout=remaining)
+            except Empty:
+                return None
+            except (OSError, ValueError):  # queue closed (camera stopped)
+                return None
+
+        while True:
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                return None
+            reply = await loop.run_in_executor(None, _wait, remaining)
+            if reply is None:
+                return None
+            reply_id, payload = reply
+            if reply_id == req_id:
+                return payload
+            # otherwise: stale reply from an older request — keep waiting
 
     # ------------------------------------------------------------------
     # Health monitoring (self-healing)

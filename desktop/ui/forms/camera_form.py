@@ -213,7 +213,10 @@ class CameraFormDialog(QDialog):
             if not self.ip_input.text().strip(): raise ValueError("IP Adresi boş olamaz.")
             if not self.password_input.text().strip(): raise ValueError("Kamera parolası boş olamaz.")
 
-            cam_data = {
+            # Start from the existing record so fields not edited in this form
+            # (e.g. data_collection) are preserved instead of reset to defaults.
+            cam_data = {k: v for k, v in self.existing_data.items() if k != "url"}
+            cam_data.update({
                 "id": req_id,
                 "name": self.name_input.text(),
                 "ip": self.ip_input.text(),
@@ -237,7 +240,7 @@ class CameraFormDialog(QDialog):
                 "plc_outputs": [],
                 "roi": self.existing_data.get("roi", None),
                 "zones": self.existing_data.get("zones", None)
-            }
+            })
 
             existing_data_outputs = self.existing_data.get("plc_outputs") or []
             existing_outputs = {o["plc_id"]: o for o in existing_data_outputs if isinstance(o, dict) and "plc_id" in o}

@@ -546,7 +546,9 @@ class CameraProcess(multiprocessing.Process):
                         self.data_collection = new_config
 
                 elif action == "get_frame":
+                    req_id = cmd.get("req_id")
                     frame = capture.read()
+                    payload = None
                     if frame is not None:
                         frame = frame.copy()
                         draw = cmd.get("draw", True)
@@ -560,10 +562,13 @@ class CameraProcess(multiprocessing.Process):
                             elif roi_polygon is not None:
                                 _draw_roi(frame, roi_polygon)
                         quality_params = [cv2.IMWRITE_JPEG_QUALITY, self.jpeg_quality]
-                        _, buf = cv2.imencode(".jpg", frame, quality_params)
-                        self.response_queue.put(buf.tobytes())
-                    else:
-                        self.response_queue.put(None)
+                        ok, buf = cv2.imencode(".jpg", frame, quality_params)
+                        if ok:
+                            payload = buf.tobytes()
+                    # Never block: a stale, unconsumed reply must not stall the
+                    # whole camera loop.  Replies are tagged so the caller can
+                    # discard ones that belong to an earlier (timed-out) request.
+                    _put_leaky(self.response_queue, (req_id, payload))
 
         except Empty:
             pass

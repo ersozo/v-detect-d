@@ -3,7 +3,9 @@
 import json
 import logging
 import os
-import urllib.parse
+import shutil
+import tempfile
+import time
 
 logger = logging.getLogger(__name__)
 
@@ -45,30 +47,100 @@ PLCS_DB_FILE = os.path.join(DATA_DIR, "plcs_db.json")
 CAPTURES_DIR = os.path.join(DATA_DIR, "captures")
 EVENTS_DB_PATH = os.path.join(DATA_DIR, "events.db")
 
+# --- Safe JSON persistence helpers ---
+def _atomic_write_json(path: str, data) -> None:
+    """Write JSON atomically: temp file + fsync + os.replace.
+
+    The previous good version is kept as ``<path>.bak`` so a crash or power
+    loss during the write can never leave the only copy truncated.
+    """
+    directory = os.path.dirname(path) or "."
+    fd, tmp_path = tempfile.mkstemp(prefix=".tmp_", suffix=".json", dir=directory)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        if os.path.exists(path):
+            shutil.copy2(path, path + ".bak")
+        os.replace(tmp_path, path)
+    except BaseException:
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
+def _read_json_with_backup(path: str):
+    """Return parsed JSON from *path*, falling back to ``<path>.bak``.
+
+    If neither can be parsed, the broken file is moved aside (never deleted)
+    and ``None`` is returned.
+    """
+    for candidate in (path, path + ".bak"):
+        if not os.path.exists(candidate):
+            continue
+        try:
+            with open(candidate, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if candidate != path:
+                logger.warning("Primary file %s unreadable, recovered from backup", path)
+            return data
+        except Exception as e:
+            logger.error("Cannot parse %s: %s", candidate, e)
+
+    if os.path.exists(path):
+        _preserve_copy(path, "corrupt")
+        # Move aside so the next save does not silently replace evidence
+        try:
+            os.replace(path, f"{path}.unreadable")
+        except OSError:
+            pass
+    return None
+
+
+def _preserve_copy(path: str, tag: str) -> None:
+    """Keep a timestamped copy of *path* for manual recovery."""
+    try:
+        dst = f"{path}.{tag}-{time.strftime('%Y%m%d-%H%M%S')}"
+        shutil.copy2(path, dst)
+        logger.error("A copy of %s was saved as %s", path, dst)
+    except OSError as e:
+        logger.error("Could not back up %s: %s", path, e)
+
+
 # --- Camera config ---
 def load_cameras() -> dict[str, dict]:
     from backend.models import CameraConfig
-    if not os.path.exists(CAMERAS_DB_FILE):
+    if not os.path.exists(CAMERAS_DB_FILE) and not os.path.exists(CAMERAS_DB_FILE + ".bak"):
         logger.info("No cameras database found, starting fresh")
         return {}
 
-    try:
-        with open(CAMERAS_DB_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
+    data = _read_json_with_backup(CAMERAS_DB_FILE)
+    if not isinstance(data, dict):
+        logger.error("Cameras database could not be loaded; starting with no cameras")
+        return {}
 
-        cameras: dict[str, dict] = {}
-        for cam_id, cam_data in data.items():
+    cameras: dict[str, dict] = {}
+    invalid = 0
+    for cam_id, cam_data in data.items():
+        try:
             # Validate and apply defaults via Pydantic
             cfg = CameraConfig(**cam_data)
             dump = cfg.model_dump()
             dump["url"] = cfg.get_rtsp_url()
             cameras[cam_id] = dump
+        except Exception as e:
+            invalid += 1
+            logger.error("Skipping invalid camera '%s': %s", cam_id, e)
 
-        logger.info("Loaded %d cameras from database", len(cameras))
-        return cameras
-    except Exception as e:
-        logger.error("Error loading cameras: %s", e)
-        return {}
+    if invalid and os.path.exists(CAMERAS_DB_FILE):
+        # The next save would drop the invalid entries; keep the original.
+        _preserve_copy(CAMERAS_DB_FILE, "invalid")
+
+    logger.info("Loaded %d cameras from database", len(cameras))
+    return cameras
 
 
 def save_cameras(cameras: dict[str, dict]) -> None:
@@ -77,9 +149,7 @@ def save_cameras(cameras: dict[str, dict]) -> None:
         for cam_id, cam_data in cameras.items():
             data[cam_id] = {k: v for k, v in cam_data.items() if k != "url"}
 
-        with open(CAMERAS_DB_FILE, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2, ensure_ascii=False)
-
+        _atomic_write_json(CAMERAS_DB_FILE, data)
         logger.info("Saved %d cameras to database", len(cameras))
     except Exception as e:
         logger.error("Error saving cameras: %s", e)
@@ -89,27 +159,27 @@ def save_cameras(cameras: dict[str, dict]) -> None:
 def load_plc_config() -> dict:
     """Loads the multi-PLC database. Validates via PLCConfig model."""
     from backend.models import PLCConfig
-    if not os.path.exists(PLCS_DB_FILE):
+    if not os.path.exists(PLCS_DB_FILE) and not os.path.exists(PLCS_DB_FILE + ".bak"):
         return PLCConfig().model_dump()
 
+    data = _read_json_with_backup(PLCS_DB_FILE)
+    if not isinstance(data, dict):
+        return PLCConfig().model_dump()
     try:
-        with open(PLCS_DB_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
         # Validate and apply defaults
         return PLCConfig(**data).model_dump()
     except Exception as e:
-        logger.error("Error loading plcs_db.json: %s", e)
+        logger.error("Error validating plcs_db.json: %s", e)
+        if os.path.exists(PLCS_DB_FILE):
+            _preserve_copy(PLCS_DB_FILE, "invalid")
         return PLCConfig().model_dump()
 
 
 def save_plc_config(config: dict) -> dict:
     """Saves the multi-PLC database."""
     try:
-        with open(PLCS_DB_FILE, "w", encoding="utf-8") as f:
-            json.dump(config, f, indent=2, ensure_ascii=False)
+        _atomic_write_json(PLCS_DB_FILE, config)
         logger.info("PLC database saved")
     except Exception as e:
         logger.error("Error saving PLC database: %s", e)
     return config
-
-

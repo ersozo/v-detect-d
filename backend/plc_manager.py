@@ -38,6 +38,8 @@ class PLCManager:
         self._alert_callback = None
         self._connection_statuses: dict[str, bool] = {} # plc_id -> connected
         self._last_connect_attempt: dict[str, float] = {} # To avoid rapid retries
+        self._pending_clears: set[tuple] = set()  # (plc_id, db, byte, bit) to reset once
+        self._known_output_bits: set[tuple] = set()
 
     def set_config(self, config: dict) -> None:
         self._config = config
@@ -59,8 +61,25 @@ class PLCManager:
     def set_event_store(self, store: "EventStore") -> None:
         self._event_store = store
 
+    @staticmethod
+    def _output_bits(cameras: dict) -> set[tuple]:
+        """All (plc_id, db, byte, bit) targets referenced by camera configs."""
+        bits = set()
+        for cam in cameras.values():
+            for o in cam.get("plc_outputs") or []:
+                if o.get("byte_idx") is not None and o.get("bit_idx") is not None:
+                    bits.add((o.get("plc_id"), o.get("db_number"), o["byte_idx"], o["bit_idx"]))
+        return bits
+
     def set_cameras(self, cameras: dict) -> None:
-        """Stores the full camera configs to allow many-to-many PLC routing."""
+        """Stores the full camera configs to allow many-to-many PLC routing.
+
+        Outputs that disappeared (camera deleted / output unmapped) are queued
+        to be written False once, so they don't stay latched in the PLC.
+        """
+        new_bits = self._output_bits(cameras)
+        self._pending_clears |= self._known_output_bits - new_bits
+        self._known_output_bits = new_bits
         self._cameras = cameras
 
     def set_alert_callback(self, callback) -> None:
@@ -93,7 +112,12 @@ class PLCManager:
 
         # To prevent flickering alerts, we track "When did we last see a detection?"
         OFF_DELAY_SECONDS = 0.8
+        # A camera that has not published any event for this long (RTSP lost,
+        # process hung) must not keep its last state forever.
+        STALE_SECONDS = 5.0
         last_seen_detection: dict[str, float] = {}
+        last_event_ts: dict[str, float] = {}
+        stale_logged: set[str] = set()
         alert_sent_state: dict[str, bool] = {}
 
         while self._running:
@@ -102,6 +126,10 @@ class PLCManager:
                 try:
                     event = q.get_nowait()
                     new_raw_state = bool(event.get("is_detected", False))
+                    last_event_ts[camera_id] = time.time()
+                    if camera_id in stale_logged:
+                        stale_logged.discard(camera_id)
+                        logger.info("Camera %s is publishing events again", camera_id)
 
                     if new_raw_state:
                         last_seen_detection[camera_id] = time.time()
@@ -123,13 +151,38 @@ class PLCManager:
                         )
                 except Empty:
                     pass
+                except (OSError, ValueError, EOFError):
+                    # Queue closed while the camera was being stopped/restarted
+                    pass
 
             # --- 2. Hysteresis logic for alerts ---
             now = time.time()
-            for camera_id in list(self._event_queues.keys()):
-                is_currently_detected = self._camera_states.get(camera_id, False)
-                ts_last_seen = last_seen_detection.get(camera_id, 0)
-                smoothed_state = is_currently_detected or (now - ts_last_seen < OFF_DELAY_SECONDS)
+            active_ids = set(self._event_queues.keys())
+            # Include cameras that are no longer running so their alarm is
+            # explicitly cleared instead of being held at the last value.
+            for camera_id in list(active_ids | set(alert_sent_state.keys())):
+                if camera_id not in active_ids:
+                    # Camera stopped / deleted / being restarted
+                    self._camera_states.pop(camera_id, None)
+                    last_seen_detection.pop(camera_id, None)
+                    last_event_ts.pop(camera_id, None)
+                    stale_logged.discard(camera_id)
+                    smoothed_state = False
+                else:
+                    ts_last_event = last_event_ts.get(camera_id)
+                    if ts_last_event is not None and now - ts_last_event > STALE_SECONDS:
+                        if camera_id not in stale_logged:
+                            stale_logged.add(camera_id)
+                            logger.warning(
+                                "Camera %s: no events for %.0fs, clearing its alarm state",
+                                camera_id, STALE_SECONDS,
+                            )
+                        self._camera_states[camera_id] = False
+                        last_seen_detection.pop(camera_id, None)
+
+                    is_currently_detected = self._camera_states.get(camera_id, False)
+                    ts_last_seen = last_seen_detection.get(camera_id, 0)
+                    smoothed_state = is_currently_detected or (now - ts_last_seen < OFF_DELAY_SECONDS)
 
                 prev_alert_state = alert_sent_state.get(camera_id)
                 if smoothed_state != prev_alert_state:
@@ -147,6 +200,11 @@ class PLCManager:
                             })
                         except Exception as e:
                             logger.error("Alert callback error: %s", e)
+
+                if camera_id not in active_ids and not smoothed_state:
+                    # Cleared and reported; forget it (update_plc treats
+                    # unknown cameras as False, so its PLC bit is reset too).
+                    alert_sent_state.pop(camera_id, None)
 
             # --- 3. Drive PLCs (Multi-instance) ---
             if SNAP7_AVAILABLE:
@@ -211,6 +269,12 @@ class PLCManager:
                                 for cid in mapped_cam_ids
                             )
 
+                            clears = [
+                                (db, byte_idx, bit_idx)
+                                for (pid, db, byte_idx, bit_idx) in self._pending_clears
+                                if pid == plc_id
+                            ]
+
                             loop = asyncio.get_running_loop()
                             await loop.run_in_executor(
                                 None,
@@ -220,9 +284,14 @@ class PLCManager:
                                     lifebit.toggle(),
                                     any_triggered_for_plc,
                                     alert_sent_state,
-                                    cameras_cfg=self._cameras
+                                    cameras_cfg=self._cameras,
+                                    clear_bits=clears,
                                 )
                             )
+                            # Written successfully; no need to clear again
+                            self._pending_clears -= {
+                                (plc_id, db, b, bit) for (db, b, bit) in clears
+                            }
                         except Exception as e:
                             logger.error("PLC %s write error: %s", plc_id, e)
                             self._connection_statuses[plc_id] = False

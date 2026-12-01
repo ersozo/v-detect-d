@@ -184,12 +184,14 @@ class CropEditorDialog(QDialog):
     def fetch_preview(self):
         import asyncio
         async def do_fetch():
-            AppState.process_mgr.send_command(self.camera_id, {"cmd": "get_frame", "draw": False})
-            buf = await AppState.process_mgr.get_response(self.camera_id, timeout=5.0)
-            if buf:
-                self.canvas.set_image(buf)
-                if self.canvas.image:
-                   self.res_label.setText(f"{self.canvas.image.width()}x{self.canvas.image.height()}")
+            buf = await AppState.process_mgr.request_frame(self.camera_id, draw=False, timeout=5.0)
+            try:
+                if buf:
+                    self.canvas.set_image(buf)
+                    if self.canvas.image:
+                        self.res_label.setText(f"{self.canvas.image.width()}x{self.canvas.image.height()}")
+            except RuntimeError:
+                pass  # dialog was closed before the frame arrived
 
         # Consistent with how roi_form might do it or simply create task
         asyncio.create_task(do_fetch())
