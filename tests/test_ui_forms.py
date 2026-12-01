@@ -1,0 +1,102 @@
+"""Alarm rule dialog and camera form, driven headless (QT_QPA_PLATFORM=offscreen)."""
+
+import json
+import os
+
+import pytest
+
+pytest.importorskip("PySide6")
+pytest.importorskip("cv2")
+
+from PySide6.QtCore import Qt  # noqa: E402
+from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def ui(tmp_path_factory):
+    app = QApplication.instance() or QApplication([])
+    import backend.config as bcfg
+    from desktop.core.app_state import AppState
+
+    d = tmp_path_factory.mktemp("ui")
+    mp = pytest.MonkeyPatch()
+    mp.setattr(bcfg, "CAMERAS_DB_FILE", str(d / "cameras_db.json"))
+    mp.setattr(bcfg, "PLCS_DB_FILE", str(d / "plcs_db.json"))
+    warnings = []
+    mp.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: warnings.append(a[2])))
+    mp.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: warnings.append(a[2])))
+
+    (d / "cameras_db.json").write_text(json.dumps({"cam_1": {
+        "id": "cam_1", "name": "Hat 1", "ip": "10.0.0.5", "password": "x", "enabled": False,
+        "data_collection": {"enabled": False, "mode": "video", "interval": 7},
+        "zones": [{"id": "z_a", "name": "Gövde", "points": [{"x": 0, "y": 0}, {"x": 9, "y": 0}, {"x": 9, "y": 9}]}],
+    }}))
+    (d / "plcs_db.json").write_text(json.dumps({"instances": {"p1": {"id": "p1", "name": "Ana PLC"}}}))
+    mp.setattr(AppState, "cameras", bcfg.load_cameras())
+    mp.setattr(AppState, "plc_config", bcfg.load_plc_config())
+    AppState.plc_mgr.set_cameras(AppState.cameras)
+    yield types_ns(app=app, AppState=AppState, load=bcfg.load_cameras, warnings=warnings)
+    mp.undo()
+
+
+def types_ns(**kw):
+    import types
+    return types.SimpleNamespace(**kw)
+
+
+def test_alarm_rules_dialog_and_camera_form(ui):
+    from desktop.ui.forms.alarm_rule_form import (
+        COL_CLASS, COL_COUNT, COL_OP, COL_PLC, COL_ZONE, AlarmRuleDialog)
+    from desktop.ui.forms.camera_form import CameraFormDialog
+
+    d = AlarmRuleDialog(camera_id="cam_1")
+    d.enabled_check.setChecked(True)
+    d.logic_combo.setCurrentIndex(d.logic_combo.findData("or"))
+    d.gate_combo.setCurrentIndex(d.gate_combo.findData("anchor"))
+    d.anchor_zone.setCurrentIndex(d.anchor_zone.findData("z_a"))
+    d.add_row()
+    d.add_row()
+    t = d.table
+    t.cellWidget(0, COL_ZONE).setCurrentIndex(t.cellWidget(0, COL_ZONE).findData("z_a"))
+    t.cellWidget(0, COL_CLASS).setValue(3)
+    t.cellWidget(0, COL_OP).setCurrentIndex(t.cellWidget(0, COL_OP).findData("<"))
+    t.cellWidget(0, COL_COUNT).setValue(4)
+    plc = t.cellWidget(0, COL_PLC)
+    plc.plc_combo.setCurrentIndex(plc.plc_combo.findData("p1"))
+    plc.byte.setValue(3)
+    plc.bit.setValue(2)
+    t.cellWidget(1, COL_CLASS).setValue(5)
+    t.cellWidget(1, COL_OP).setCurrentIndex(t.cellWidget(1, COL_OP).findData("!="))
+    t.cellWidget(1, COL_COUNT).setValue(2)
+    d.save()
+    assert d.result() == 1
+
+    ar = ui.AppState.cameras["cam_1"]["alarm_rules"]
+    assert ar["logic"] == "or" and ar["gate"]["mode"] == "anchor" and ar["gate"]["zone_id"] == "z_a"
+    assert ar["rules"][0]["plc_output"] == {"plc_id": "p1", "db_number": None, "byte_idx": 3, "bit_idx": 2}
+    assert ar["rules"][1]["zone_id"] == "*" and ar["rules"][1]["plc_output"] is None
+    assert ui.load()["cam_1"]["alarm_rules"]["rules"][0]["count"] == 4
+    ids = [r["id"] for r in ar["rules"]]
+
+    d2 = AlarmRuleDialog(camera_id="cam_1")
+    assert d2.table.rowCount() == 2 and d2.collect()["rules"][0]["id"] == ids[0]
+    d2.table.setRowCount(0)
+    d2.save()
+    assert d2.result() != 1 and "en az bir kural" in ui.warnings[-1]
+
+    f = CameraFormDialog(camera_id="cam_1")
+    assert "2 kural" in f.rules_btn.text()
+    f.plc_table.item(0, 0).setCheckState(Qt.Checked)
+    f.plc_table.cellWidget(0, 2).setValue(2)
+    f.plc_table.cellWidget(0, 3).setValue(6)
+    f.save()
+    cam = ui.load()["cam_1"]
+    assert cam["plc_outputs"] == [{"plc_id": "p1", "db_number": None, "byte_idx": 2, "bit_idx": 6}]
+    assert cam["alarm_rules"]["rules"][0]["id"] == ids[0]           # preserved
+    assert cam["data_collection"] == {"enabled": False, "mode": "video", "interval": 7}
+
+    f2 = CameraFormDialog(camera_id="cam_1")
+    f2.plc_table.cellWidget(0, 2).setValue(-1)  # "Yok"
+    f2.save()
+    assert ui.load()["cam_1"]["plc_outputs"][0]["byte_idx"] is None
+    assert ("p1", None, 2, 6) in ui.AppState.plc_mgr._pending_clears
