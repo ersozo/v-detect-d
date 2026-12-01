@@ -7,8 +7,15 @@ ultralytics>=8.4.0
 opencv-python>=4.9.0.80
 numpy>=1.26.0
 openvino>=2024.0.0
-torch>=2.10.0
-torchvision>=0.25.0
+# PyTorch stopped publishing macOS Intel (x86_64) wheels after 2.2.2, so
+# Intel Macs (development only) get the last available build. Windows,
+# Linux and Apple Silicon are unaffected.
+torch>=2.10.0; sys_platform != "darwin" or platform_machine != "x86_64"
+torchvision>=0.25.0; sys_platform != "darwin" or platform_machine != "x86_64"
+torch==2.2.2; sys_platform == "darwin" and platform_machine == "x86_64"
+torchvision==0.17.2; sys_platform == "darwin" and platform_machine == "x86_64"
+# torch 2.2.2 is built against NumPy 1.x
+numpy<2; sys_platform == "darwin" and platform_machine == "x86_64"
 onnx>=1.15.0
 onnxslim>=0.1.30
 onnxruntime>=1.17.0
