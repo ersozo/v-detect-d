@@ -1,4 +1,4 @@
-"""Live log viewer ("Kayıtlar") for the packaged app, where no console exists."""
+"""Live log viewer ("Log") for the packaged app, where no console exists."""
 
 import html
 import logging
@@ -28,7 +28,8 @@ LEVEL_LABELS = {
     logging.DEBUG: "DEBUG", logging.INFO: "BİLGİ", logging.WARNING: "UYARI",
     logging.ERROR: "HATA", logging.CRITICAL: "KRİTİK",
 }
-LEVEL_COLORS = {logging.WARNING: "#d97706", logging.ERROR: "#dc2626", logging.CRITICAL: "#dc2626"}
+# Console look: white text on black; colours chosen to stay readable on black
+LEVEL_COLORS = {logging.WARNING: "#fbbf24", logging.ERROR: "#f87171", logging.CRITICAL: "#f87171"}
 
 
 class LogWindow(QDialog):
@@ -36,7 +37,7 @@ class LogWindow(QDialog):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Kayıtlar")
+        self.setWindowTitle("Log")
         self.setWindowFlag(Qt.Window, True)
         self.setModal(False)
         self.resize(1000, 600)
@@ -74,6 +75,10 @@ class LogWindow(QDialog):
         mono = QFont("Consolas" if os.name == "nt" else "Menlo")
         mono.setStyleHint(QFont.Monospace)
         self.view.setFont(mono)
+        self.view.setStyleSheet(
+            "QPlainTextEdit { background-color: #000000; color: #ffffff;"
+            " selection-background-color: #374151; selection-color: #ffffff; }"
+        )
         layout.addWidget(self.view, stretch=1)
 
         self.status_label = QLabel("")

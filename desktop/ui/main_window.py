@@ -60,7 +60,7 @@ class MainWindow(QMainWindow):
         self.header_layout.addWidget(self.add_cam_btn)
         self.header_layout.addWidget(self.toggle_sidebar_btn)
 
-        self.log_btn = QPushButton("Kayıtlar")
+        self.log_btn = QPushButton("Log")
         self.log_btn.setStyleSheet(button_style_panel)
         self.log_btn.setToolTip("Uygulama kayıtları (kamera bağlantısı, PLC, hatalar)")
         self.log_btn.clicked.connect(self.open_log_window)

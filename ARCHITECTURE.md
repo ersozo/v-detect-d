@@ -183,7 +183,7 @@ Camera processes send their log records to the main process through a multiproce
 `QueueListener`). The main process writes every record, tagged with its source (camera, `PLC`, `Sistem`), to:
 
 - `<data>/logs/vdetect.log` — rotating, 5 MB × 5 files, kept in the field where no console exists;
-- an in-memory buffer (last 5000 lines) shown live in the **Kayıtlar** window (level / source filters, search,
+- an in-memory buffer (last 5000 lines) shown live in the **Log** window (level / source filters, search,
   "open log folder");
 - the console, in development runs only.
 
@@ -217,7 +217,7 @@ desktop/
 └── ui/
     ├── main_window.py      Dashboard: camera grid, full-screen toggle, event sidebar
     ├── camera_widget.py    CameraCard + CameraWorker (frame decoding thread), alarm/fault visuals
-    ├── log_window.py       "Kayıtlar": live log viewer with filters
+    ├── log_window.py       "Log": live log viewer with filters
     └── forms/
         ├── camera_form.py          Connection, AI, image and PLC output settings (+ validation)
         ├── alarm_rule_form.py      Alarm rule editor with live counts
