@@ -38,3 +38,24 @@ def test_prunes_old_rows(tmp_path):
     assert es.prune() == 1
     assert es.count() == 1
     es.close()
+
+
+def test_renames_legacy_person_columns(tmp_path):
+    """Early databases used person_* columns; they are renamed to class-neutral names."""
+    db = tmp_path / "legacy.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, camera_id TEXT NOT NULL,"
+                " person_detected INTEGER NOT NULL DEFAULT 0, person_count INTEGER NOT NULL DEFAULT 0,"
+                " timestamp REAL NOT NULL)")
+    con.execute("INSERT INTO events (camera_id, person_detected, person_count, timestamp) VALUES ('c', 1, 3, ?)",
+                (time.time(),))
+    con.commit(); con.close()
+
+    es = EventStore(str(db))
+    cols = {r[1] for r in es._conn.execute("PRAGMA table_info(events)")}
+    assert {"is_detected", "obj_count", "label", "kind"} <= cols
+    assert not {"person_detected", "person_count"} & cols
+    es.log("c", True, 2, label="Vida", kind="rule")
+    rows = es.query(only_detected=True)
+    assert [r["obj_count"] for r in rows] == [2, 3]     # old row kept
+    es.close()

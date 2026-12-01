@@ -13,7 +13,7 @@ class CameraFormDialog(QDialog):
     def __init__(self, parent=None, camera_id=None):
         super().__init__(parent)
         self.setWindowTitle("Kamera Ayarları")
-        self.setMinimumWidth(1250)
+        self.setMinimumWidth(1200)
         self.camera_id = camera_id
         self.is_adding = camera_id is None
 
@@ -150,10 +150,12 @@ class CameraFormDialog(QDialog):
         self.plc_table = QTableWidget(0, 6)
         self.plc_table.setHorizontalHeaderLabels(["PLC", "DB", "Alarm\nByte", "Alarm\nBit", "Arıza\nByte", "Arıza\nBit"])
         hdr = self.plc_table.horizontalHeader()
-        hdr.setSectionResizeMode(0, QHeaderView.Stretch)
+        hdr.setStretchLastSection(False)
+        hdr.setSectionResizeMode(0, QHeaderView.Interactive)  # user can still widen it
+        self.plc_table.setColumnWidth(0, 110)
         for col in (1, 2, 3, 4, 5):
             hdr.setSectionResizeMode(col, QHeaderView.ResizeToContents)
-        self.plc_table.setMinimumWidth(470)
+        self.plc_table.setMinimumWidth(420)
         self.plc_table.verticalHeader().setVisible(False)
         plc_layout.addWidget(QLabel("Alarm işaretli PLC'lere gönderilir.\n"
                                     "Byte 'Yok' ise o bit kullanılmaz (PLC'nin ortak bitleri yine yazılır)."))

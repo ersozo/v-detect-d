@@ -1,7 +1,9 @@
 """SQLite-backed event store for the alarm audit trail.
 
-One row is written per alarm *state change* of a camera (alarm on / off),
-with a label describing what triggered it.  Rows older than the retention
+One row is written per *state change* of a camera (alarm or fault on / off),
+with a label describing what triggered it.  Columns are class-neutral:
+``is_detected`` = the alarm/fault became active (1) or cleared (0),
+``obj_count`` = number of objects involved, ``kind`` = detection / rule / fault.  Rows older than the retention
 period are deleted on start-up.
 """
 
@@ -49,8 +51,15 @@ class EventStore:
         self._conn.execute("PRAGMA synchronous=NORMAL;")
         self._conn.execute(_CREATE_TABLE)
         self._conn.execute(_CREATE_INDEX)
-        # Migrate older databases: add columns introduced later
+        # Migrate older databases
         cols = {r[1] for r in self._conn.execute("PRAGMA table_info(events)")}
+        # Early versions only detected people; use class-neutral names
+        for old, new in (("person_detected", "is_detected"), ("person_count", "obj_count")):
+            if old in cols and new not in cols:
+                self._conn.execute(f"ALTER TABLE events RENAME COLUMN {old} TO {new}")
+                logger.info("Event store: renamed column %s -> %s", old, new)
+        cols = {r[1] for r in self._conn.execute("PRAGMA table_info(events)")}
+        # Columns introduced later
         for col in ("label", "kind"):
             if col not in cols:
                 self._conn.execute(f"ALTER TABLE events ADD COLUMN {col} TEXT")
@@ -75,20 +84,11 @@ class EventStore:
             kind: str | None = None) -> None:
         ts = timestamp or time.time()
         with self._lock:
-            # Try to insert into new schema, fallback if table exists with old schema
-            try:
-                self._conn.execute(
-                    "INSERT INTO events (camera_id, is_detected, obj_count, timestamp, label, kind) "
-                    "VALUES (?, ?, ?, ?, ?, ?)",
-                    (camera_id, int(is_detected), obj_count, ts, label, kind),
-                )
-            except sqlite3.OperationalError:
-                # Handle legacy schema
-                self._conn.execute(
-                    "INSERT INTO events (camera_id, person_detected, person_count, timestamp, label, kind) "
-                    "VALUES (?, ?, ?, ?, ?, ?)",
-                    (camera_id, int(is_detected), obj_count, ts, label, kind),
-                )
+            self._conn.execute(
+                "INSERT INTO events (camera_id, is_detected, obj_count, timestamp, label, kind) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (camera_id, int(is_detected), obj_count, ts, label, kind),
+            )
             self._conn.commit()
 
     def query(
@@ -113,22 +113,15 @@ class EventStore:
             clauses.append("timestamp <= ?")
             params.append(to_ts)
 
-        # Try new schema first, fall back to the legacy column names
-        rows = None
-        for det_col, cnt_col in (("is_detected", "obj_count"), ("person_detected", "person_count")):
-            conds = clauses + ([f"{det_col} = 1"] if only_detected else [])
-            where = f"WHERE {' AND '.join(conds)}" if conds else ""
-            sql = (
-                f"SELECT id, camera_id, {det_col}, {cnt_col}, timestamp, label, kind "
-                f"FROM events {where} ORDER BY timestamp DESC LIMIT ? OFFSET ?"
-            )
-            try:
-                with self._lock:
-                    rows = self._conn.execute(sql, params + [limit, offset]).fetchall()
-                break
-            except sqlite3.OperationalError:
-                continue
-        rows = rows or []
+        if only_detected:
+            clauses.append("is_detected = 1")
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        sql = (
+            f"SELECT id, camera_id, is_detected, obj_count, timestamp, label, kind "
+            f"FROM events {where} ORDER BY timestamp DESC LIMIT ? OFFSET ?"
+        )
+        with self._lock:
+            rows = self._conn.execute(sql, params + [limit, offset]).fetchall()
 
         return [
             {

@@ -333,7 +333,9 @@ class RoiEditorDialog(QDialog):
         import asyncio
 
         async def do_fetch():
-            buf = await AppState.process_mgr.request_frame(self.camera_id, draw=True, timeout=5.0)
+            # Raw frame: zones are drawn by the canvas itself, so deleting a zone
+            # removes it from the preview immediately (not burned into the image).
+            buf = await AppState.process_mgr.request_frame(self.camera_id, draw=False, timeout=5.0)
             try:
                 if buf:
                     self.canvas.set_image(buf)
