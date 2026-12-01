@@ -245,6 +245,8 @@ scripts/
 ├── build.py                Windows: PyInstaller bundle + Inno Setup installer (version passed in)
 ├── build_appimage.sh       Linux: AppImage via linuxdeploy
 ├── prepare_models.py       Download & pre-export models into data/models before packaging
+├── build_manual_pdf.py     docs/KULLANIM_KILAVUZU.md → PDF (python-markdown + Qt WebEngine)
+├── make_manual_screenshots.py  Regenerate docs/images (real dialogs, demo data, synthetic workpiece)
 ├── setup_startup.py        Dev wrapper for desktop/autostart.py
 └── vdetect.desktop         Desktop entry used inside the AppImage
 
@@ -252,6 +254,7 @@ tests/                      pytest suite (no hardware: fake snap7, stub capture/
 
 docs/
 ├── KULLANIM_KILAVUZU.md    User manual (Turkish)
+├── V-Detect_Kullanim_Kilavuzu.pdf   PDF version (scripts/build_manual_pdf.py)
 └── images/                 Screenshots used by the manual and README
 
 data/                       Development data (git-ignored). Installed builds use:

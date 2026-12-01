@@ -83,3 +83,7 @@ Thumbs.db
 # errors
 kernel.errors.txt
 
+
+# Manual PDF build (scripts/build_manual_pdf.py) temporary files
+docs/.manual_print.html
+docs/manual_preview.html

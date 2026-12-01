@@ -43,6 +43,17 @@ def _put_leaky(q: multiprocessing.Queue, item: object) -> None:
         pass
 
 
+# OpenCV's Hershey fonts only have ASCII glyphs: Turkish letters would be
+# drawn as "??" on the video and in snapshots.  Overlay text only (the UI,
+# events and logs keep the original text).
+_OVERLAY_ASCII = str.maketrans("çÇğĞıİöÖşŞüÜâÂîÎûÛ", "cCgGiIoOsSuUaAiIuU")
+
+
+def overlay_text(text: str) -> str:
+    """Text safe for cv2.putText: Turkish letters mapped, other non-ASCII as '?'."""
+    return str(text).translate(_OVERLAY_ASCII).encode("ascii", "replace").decode("ascii")
+
+
 def _draw_roi(frame: np.ndarray, polygon: np.ndarray,
               color=None, label: str = "ROI Zone") -> None:
     if polygon is None or len(polygon) < 3:
@@ -56,7 +67,7 @@ def _draw_roi(frame: np.ndarray, polygon: np.ndarray,
         cv2.circle(frame, tuple(pt), 5, c, -1)
     cv2.putText(
         frame,
-        label,
+        overlay_text(label),
         (polygon[0][0] + 10, polygon[0][1] - 10),
         cv2.FONT_HERSHEY_SIMPLEX,
         0.6,
@@ -89,7 +100,7 @@ def _draw_detections(
 
         cv2.putText(
             frame,
-            f"{label} {det['confidence']:.2f}",
+            overlay_text(f"{label} {det['confidence']:.2f}"),
             (x1, y1 - 10),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.5,

@@ -135,3 +135,9 @@ def test_request_frame_discards_stale_reply():
 def test_request_frame_unknown_camera():
     pm = process_manager.ProcessManager(img_path="unused")
     assert asyncio.run(pm.request_frame("nope")) is None
+
+
+def test_overlay_text_is_ascii():
+    assert camera_process.overlay_text("Gövde Kapağı İç Şase") == "Govde Kapagi Ic Sase"
+    assert camera_process.overlay_text("Otobüs 0.91") == "Otobus 0.91"
+    assert camera_process.overlay_text("Zone €") == "Zone ?"

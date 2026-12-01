@@ -59,7 +59,9 @@ Start full screen at login: `VDetect.exe --install-autostart` / `./V-Detect-….
 
 ## Documentation
 
-- [Kullanım Kılavuzu](docs/KULLANIM_KILAVUZU.md) — user manual (Turkish): cameras, zones, alarm rules, PLC, logs, troubleshooting
+- [Kullanım Kılavuzu](docs/KULLANIM_KILAVUZU.md) ([PDF](docs/V-Detect_Kullanim_Kilavuzu.pdf)) — user manual (Turkish):
+  cameras, zones, alarm rules, PLC, logs, troubleshooting. Regenerate screenshots / PDF with
+  `python scripts/make_manual_screenshots.py` and `python scripts/build_manual_pdf.py`.
 - [ARCHITECTURE.md](ARCHITECTURE.md) — processes, data flow, alarm/PLC logic, persistence, packaging
 - [BUILD_UBUNTU.md](BUILD_UBUNTU.md) — building the Linux AppImage
 

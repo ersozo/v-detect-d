@@ -110,6 +110,8 @@ class MainWindow(QMainWindow):
 
         self.event_list = QListWidget()
         self.event_list.setWordWrap(True)
+        # Long rule messages wrap; never scroll sideways
+        self.event_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.event_list.setStyleSheet("""
             QListWidget { background: transparent; border: none; color: #d1d5db; }
             QListWidget::item { border-bottom: 1px solid #374151; padding: 8px; }
