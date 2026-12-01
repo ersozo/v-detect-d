@@ -3,12 +3,44 @@ from queue import Empty
 import cv2
 import numpy as np
 
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QMessageBox
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QMessageBox, QSizePolicy
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtGui import QImage, QPainter, QPaintEvent
 from PySide6.QtCore import Qt, Signal, Slot, QThread
 
 from desktop.core.app_state import AppState
+
+class ElidedLabel(QLabel):
+    """QLabel that shrinks with '…' instead of forcing the layout wider."""
+
+    def __init__(self, text=""):
+        super().__init__()
+        self._full = ""
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.setMinimumWidth(40)
+        self.setText(text)
+
+    def setText(self, text):
+        self._full = text or ""
+        self.setToolTip(self._full)
+        self._update_elided()
+
+    def text(self):
+        return self._full
+
+    def _update_elided(self):
+        shown = self.fontMetrics().elidedText(self._full, Qt.ElideRight, max(0, self.width()))
+        super().setText(shown)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._update_elided()
+
+    def changeEvent(self, event):  # font size changes via stylesheet
+        super().changeEvent(event)
+        if event.type() in (event.Type.FontChange, event.Type.StyleChange):
+            self._update_elided()
+
 
 class CameraWorker(QThread):
     new_frame = Signal(object, str) # Emits (QImage, camera_id)
@@ -107,24 +139,24 @@ class CameraCard(QWidget):
 
         # Header section
         self.header_layout = QHBoxLayout()
-        self.name_label = QLabel(self.config_data.get("name", f"Kamera {camera_id}"))
+        self.name_label = ElidedLabel(self.config_data.get("name", f"Kamera {camera_id}"))
         self.name_label.setStyleSheet("font-weight: bold; font-size: 16px;")
 
         self.edit_btn = QPushButton("Düzenle")
         self.edit_btn.clicked.connect(self.open_edit)
-        self.edit_btn.setFixedWidth(80)
+        self.edit_btn.setMinimumWidth(64)
 
         self.delete_btn = QPushButton("Sil")
         self.delete_btn.clicked.connect(self.delete_camera)
-        self.delete_btn.setFixedWidth(80)
+        self.delete_btn.setMinimumWidth(64)
 
         self.toggle_btn = QPushButton()
-        self.toggle_btn.setFixedWidth(80)
+        self.toggle_btn.setMinimumWidth(64)
         self.toggle_btn.clicked.connect(self.toggle_camera)
 
         self.record_btn = QPushButton("Kaydet")
         self.record_btn.clicked.connect(self.toggle_record)
-        self.record_btn.setFixedWidth(80)
+        self.record_btn.setMinimumWidth(64)
 
         self.record_settings_btn = QPushButton("⚙") # Gear icon for settings
         self.record_settings_btn.setFixedWidth(30)
@@ -137,9 +169,9 @@ class CameraCard(QWidget):
         )
         self.fault_label.setVisible(False)
 
-        self.header_layout.addWidget(self.name_label)
+        # The name takes the free space and is elided when the card is narrow
+        self.header_layout.addWidget(self.name_label, 1)
         self.header_layout.addWidget(self.fault_label)
-        self.header_layout.addStretch()
         self.header_layout.addWidget(self.toggle_btn)
         self.header_layout.addWidget(self.record_settings_btn)
         self.header_layout.addWidget(self.record_btn)
@@ -221,8 +253,10 @@ class CameraCard(QWidget):
     def set_fault_visual(self, reason: str | None):
         """Show/hide the camera fault badge (reason=None clears it)."""
         if reason:
-            self.fault_label.setText(f"⚠ Arıza: {reason}")
-            self.fault_label.setToolTip(reason)
+            # Short badge so the card header never overflows; the reason is
+            # in the tooltip, the event list and the Log window.
+            self.fault_label.setText("⚠ Arıza")
+            self.fault_label.setToolTip(f"Kamera arızası: {reason}")
         self.fault_label.setVisible(bool(reason))
 
     def toggle_camera(self):

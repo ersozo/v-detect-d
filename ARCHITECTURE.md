@@ -32,42 +32,40 @@ and drives Siemens S7 PLCs with many-to-many output mapping. A raw data harvesti
 ## System Diagram
 
 ```
-                    ┌──────────────────────────────────┐
-                    │         PySide6 Desktop          │
-                    │  MainWindow · CameraCards · Forms│
-                    └──────▲───────────────────▲───────┘
-            frame_queue    │                   │ alert / fault callbacks
-            (JPEG, leaky)  │                   │
-                    ┌──────┴───────────────────┴───────┐
-                    │        AppState (lazy init)      │
-                    │  ProcessManager · PLCManager     │
-                    │  EventStore (SQLite) · configs   │
-                    │  ┌────────────────────────────┐  │
-                    │  │ PLCManager                 │  │
-                    │  │  · legacy detection alarm  │  │
-                    │  │  · RuleEngine per camera   │  │
-                    │  │  · camera fault monitor    │  │
-                    │  │  · PLC read/write (10 Hz)  │  │
-                    │  └────────────────────────────┘  │
-                    └───▲──────────────▲───────────┬───┘
-          control queue │  event queue │ (counts)  │ snap7
-          (commands)    │  (leaky)     │           │
-        ┌───────────────┴──┐     ┌─────┴────────┐  │
-        │ CameraProcess 1  │ ... │ CameraProcess N │ │
-        │ ├ RTSP reader    │     │                 │ │
-        │ │  thread        │     │                 │ │
-        │ ├ YOLO detect    │     │                 │ │
-        │ ├ zone×class     │     │                 │ │
-        │ │  counting      │     │                 │ │
-        │ ├ annotate/crop  │     │                 │ │
-        │ └ snapshots &    │     │                 │ │
-        │   data collection│     │                 │ │
-        └────────┬─────────┘     └──────┬──────────┘ │
-                 ▼                      ▼            ▼
-        ┌─────────────────────────────────┐   ┌─────────────────────────┐
-        │ captures/<camera name>/         │   │ PLC A   PLC B   PLC ... │
-        │   detections/ · training/       │   │ (Siemens S7, many↔many) │
-        └─────────────────────────────────┘   └─────────────────────────┘
+                 ┌──────────────────────────────────────────────┐
+                 │               PySide6 Desktop                │
+                 │      MainWindow · CameraCards · Forms        │
+                 └───────▲──────────────────────────▲───────────┘
+          frames (JPEG,  │                          │  alert / fault
+          leaky queue)   │                          │  callbacks
+                 ┌───────┴──────────────────────────┴───────────┐
+                 │             AppState (lazy init)             │
+                 │   ProcessManager · EventStore · configs      │
+                 │  ┌────────────────────────────────────────┐  │
+                 │  │ PLCManager                             │  │
+                 │  │  · legacy detection alarm              │  │
+                 │  │  · RuleEngine per camera               │  │
+                 │  │  · camera fault monitor                │  │
+                 │  │  · PLC read / write loop (10 Hz)       │  │
+                 │  └────────────────────────────────────────┘  │
+                 └───────▲────────────────┬────────────────┬────┘
+                         │ events         │ commands       │ snap7
+                         │ (counts,       │ (config,       │ (read / write)
+                         │  leaky)        │  set_alarm …)  │
+                 ┌───────┴────────────────▼─────┐          │
+                 │ CameraProcess × N            │          │
+                 │ (one OS process per camera)  │          │
+                 │  ├ RTSP reader thread        │          │
+                 │  ├ YOLO detection            │          │
+                 │  ├ zone × class counting     │          │
+                 │  ├ annotate / privacy crop   │          │
+                 │  └ snapshots, data collection│          │
+                 └──────────────┬───────────────┘          │
+                                ▼                          ▼
+                 ┌──────────────────────────────┐   ┌──────────────────────────┐
+                 │ captures/<camera name>/      │   │ PLC A · PLC B · PLC …    │
+                 │   detections/ · training/    │   │ Siemens S7, many ↔ many  │
+                 └──────────────────────────────┘   └──────────────────────────┘
 ```
 
 ---
@@ -251,6 +249,10 @@ scripts/
 └── vdetect.desktop         Desktop entry used inside the AppImage
 
 tests/                      pytest suite (no hardware: fake snap7, stub capture/detector, offscreen Qt)
+
+docs/
+├── KULLANIM_KILAVUZU.md    User manual (Turkish)
+└── images/                 Screenshots used by the manual and README
 
 data/                       Development data (git-ignored). Installed builds use:
 │                           Windows: %APPDATA%\VDetect   Linux: ~/.local/share/v-detect
