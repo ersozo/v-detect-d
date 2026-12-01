@@ -146,11 +146,14 @@ class ProcessManager:
         self._camera_configs.pop(camera_id, None)
         logger.info("Camera process stopped: %s", camera_id)
 
-    def get_capture_dir(self, camera_id: str) -> str:
-        """Returns the specific directory path for a camera, considering ID_NAME naming."""
-        config = self._camera_configs.get(camera_id)
+    def get_capture_dir(self, camera_id: str, config: dict | None = None) -> str:
+        """Capture directory of a camera (named after the camera).
+
+        Uses the running process' config, else *config* (e.g. for a stopped
+        camera), else falls back to a folder named by id.
+        """
+        config = self._camera_configs.get(camera_id) or config
         if not config:
-            # Fallback for just ID
             return os.path.join(self.img_path, camera_id)
 
         safe_name = re.sub(r'[^\w\-_\. ]', '_', config.get("name", "Unnamed"))

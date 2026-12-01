@@ -7,7 +7,9 @@ Output: list of detection dicts.
 
 import logging
 import os
+import shutil
 import sys
+import time
 from typing import Optional
 
 # Disable Ultralytics automatic requirements and version checks in production
@@ -26,6 +28,82 @@ from ultralytics import YOLO
 from config import MODELS_DIR, BUNDLED_MODELS_DIR
 
 logger = logging.getLogger(__name__)
+
+EXPORT_LOCK_STALE_S = 30 * 60   # a lock older than this is from a crashed export
+EXPORT_WAIT_S = 30 * 60
+COMPLETE_MARKER = ".export_complete"
+
+
+def _marker_path(export_path: str) -> str:
+    if os.path.isdir(export_path) or not os.path.splitext(export_path)[1]:
+        return os.path.join(export_path, COMPLETE_MARKER)
+    return export_path + COMPLETE_MARKER
+
+
+def export_is_complete(export_path: str) -> bool:
+    """True if a previous export finished (not interrupted half-way)."""
+    if not os.path.exists(export_path):
+        return False
+    if os.path.exists(_marker_path(export_path)):
+        return True
+    # Exports made before markers existed: accept if the payload is there
+    if os.path.isdir(export_path):
+        files = os.listdir(export_path)
+        has_xml = any(f.endswith(".xml") for f in files)
+        has_bin = any(f.endswith(".bin") and os.path.getsize(os.path.join(export_path, f)) > 0 for f in files)
+        return has_xml and has_bin
+    return os.path.getsize(export_path) > 0
+
+
+def _mark_complete(export_path: str) -> None:
+    try:
+        with open(_marker_path(export_path), "w") as f:
+            f.write("ok\n")
+    except OSError as e:
+        logger.warning("Could not write export marker for %s: %s", export_path, e)
+
+
+class _ExportLock:
+    """Cross-process lock so only one camera process exports a model.
+
+    Uses an exclusively-created lock file (works on Windows and POSIX).
+    Other processes wait until the export finishes, then just load it.
+    """
+
+    def __init__(self, path: str):
+        self.path = path
+        self.fd = None
+
+    def __enter__(self):
+        deadline = time.time() + EXPORT_WAIT_S
+        while True:
+            try:
+                self.fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                os.write(self.fd, str(os.getpid()).encode())
+                return self
+            except FileExistsError:
+                try:
+                    if time.time() - os.path.getmtime(self.path) > EXPORT_LOCK_STALE_S:
+                        logger.warning("Removing stale export lock %s", self.path)
+                        os.remove(self.path)
+                        continue
+                except OSError:
+                    continue
+                if time.time() > deadline:
+                    raise TimeoutError(f"Timed out waiting for export lock {self.path}")
+                time.sleep(1.0)
+            except OSError as e:
+                # e.g. read-only folder: proceed without locking
+                logger.warning("Export lock unavailable (%s); continuing without it", e)
+                return self
+
+    def __exit__(self, *exc):
+        if self.fd is not None:
+            os.close(self.fd)
+            try:
+                os.remove(self.path)
+            except OSError:
+                pass
 
 
 class Detector:
@@ -71,10 +149,12 @@ class Detector:
         # 1. Try TensorRT (Engine) if CUDA is available
         if device == "cuda":
             try:
-                if not os.path.exists(model_engine):
-                    logger.info("Converting %s → TensorRT (.engine) …", model_pt)
-                    # Use a temporary YOLO object to export
-                    YOLO(model_pt).export(format="engine", half=True, device=0)
+                if not export_is_complete(model_engine):
+                    with _ExportLock(f"{model_base}.engine.lock"):
+                        if not export_is_complete(model_engine):
+                            logger.info("Converting %s → TensorRT (.engine) …", model_pt)
+                            YOLO(model_pt).export(format="engine", half=True, device=0)
+                            _mark_complete(model_engine)
 
                 self._model = YOLO(model_engine, task="detect")
                 logger.info("Loaded TensorRT engine: %s (Device: %s)", model_engine, device)
@@ -95,16 +175,27 @@ class Detector:
                 model_ov = f"{model_base}_openvino_model"
                 export_format = "openvino"
 
-            if not os.path.exists(model_ov):
-                is_bundled = BUNDLED_MODELS_DIR and model_pt.startswith(BUNDLED_MODELS_DIR)
-                
-                if getattr(sys, 'frozen', False) and is_bundled:
+            is_bundled = BUNDLED_MODELS_DIR and model_pt.startswith(BUNDLED_MODELS_DIR)
+            if is_bundled and getattr(sys, 'frozen', False):
+                # Read-only bundle: use what was shipped, never export
+                if not os.path.exists(model_ov):
                     logger.warning("Optimized model not found and cannot export in production.")
                     raise FileNotFoundError(f"Missing bundled model: {model_ov}")
-                
-                logger.info("Converting %s → %s …", model_pt, export_format)
-                YOLO(model_pt).export(format=export_format, half=True)
-            
+            elif not export_is_complete(model_ov):
+                # Several camera processes may start at once with the same
+                # model: export once under a lock, the others wait and reuse.
+                with _ExportLock(f"{model_base}.{export_format}.lock"):
+                    if not export_is_complete(model_ov):
+                        if os.path.exists(model_ov):
+                            logger.warning("Removing incomplete export %s", model_ov)
+                            if os.path.isdir(model_ov):
+                                shutil.rmtree(model_ov, ignore_errors=True)
+                            else:
+                                os.remove(model_ov)
+                        logger.info("Converting %s → %s …", model_pt, export_format)
+                        YOLO(model_pt).export(format=export_format, half=True)
+                        _mark_complete(model_ov)
+
             self._model = YOLO(model_ov, task="detect")
             logger.info("Loaded OpenVINO-compatible model: %s (Format: %s)", model_ov, export_format)
         except Exception as e:

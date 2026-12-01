@@ -144,17 +144,8 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(0, update_ui)
 
     def add_event_item(self, event):
-        cam_name = AppState.cameras.get(event['camera_id'], {}).get('name', event['camera_id'])
-        ts = QDateTime.fromSecsSinceEpoch(int(event['timestamp'])).toString("HH:mm:ss")
-        if event.get("kind") == "rule":
-            # e.g. "Gövde: Vida < 4 (görülen 2)"
-            text = f"[{ts}] {cam_name}\n{event.get('label', '')}"
-        else:
-            text = f"[{ts}] {cam_name}\n{event.get('label', 'Nesne')} Tespit Edildi"
-
-        item = QListWidgetItem(text)
-        item.setData(Qt.UserRole, {"ts": event['timestamp'], "cam_id": event['camera_id']})
-        item.setForeground(QColor("#f87171"))
+        item = self._event_item(event["camera_id"], event["timestamp"],
+                                event.get("label"), event.get("kind"))
         self.event_list.insertItem(0, item)
         if self.event_list.count() > 50:
             self.event_list.takeItem(self.event_list.count() - 1)
@@ -194,46 +185,39 @@ class MainWindow(QMainWindow):
 
         ts = data.get("ts")
         cam_id = data.get("cam_id")
+        from backend.snapshots import find_snapshot
 
-        filename = f"{int(ts)}.jpg"
+        cam_cfg = AppState.cameras.get(cam_id)
+        folders = [AppState.process_mgr.get_capture_dir(cam_id, cam_cfg)]
+        folders.append(os.path.join(CAPTURES_DIR, cam_id))  # legacy: folder named by id
+        filepath = next((p for p in (find_snapshot(f, ts) for f in folders) if p), None)
 
-        # New pattern: ID_NAME (resolved via manager)
-        folder_path = AppState.process_mgr.get_capture_dir(cam_id)
-        filepath = os.path.join(folder_path, filename)
-
-        # If not in base folder, search recursively (for new session folders)
-        if not os.path.exists(filepath):
-            found = False
-            if os.path.exists(folder_path):
-                for root, dirs, files in os.walk(folder_path):
-                    if filename in files:
-                        filepath = os.path.join(root, filename)
-                        found = True
-                        break
-            
-            # Fallback for old captures: just ID (backwards compatibility)
-            if not found:
-                old_filepath = os.path.join(CAPTURES_DIR, cam_id, filename)
-                if os.path.exists(old_filepath):
-                    filepath = old_filepath
-
-        if os.path.exists(filepath):
+        if filepath:
             QDesktopServices.openUrl(QUrl.fromLocalFile(filepath))
         else:
-            QMessageBox.warning(self, "Hata", f"Görsel bulunamadı: {filename}")
+            ts_str = QDateTime.fromSecsSinceEpoch(int(ts)).toString("dd.MM.yyyy HH:mm:ss")
+            QMessageBox.warning(self, "Hata", f"{ts_str} anına ait görsel bulunamadı.")
+
+    def _event_item(self, camera_id, timestamp, label, kind):
+        cam_name = AppState.cameras.get(camera_id, {}).get("name", camera_id)
+        ts = QDateTime.fromSecsSinceEpoch(int(timestamp)).toString("HH:mm:ss")
+        if kind == "rule":
+            # e.g. "Gövde: Vida < 4 (görülen 2)"
+            text = f"[{ts}] {cam_name}\n{label or ''}"
+        else:
+            text = f"[{ts}] {cam_name}\n{label or 'Nesne'} Tespit Edildi"
+        item = QListWidgetItem(text)
+        item.setData(Qt.UserRole, {"ts": timestamp, "cam_id": camera_id})
+        item.setForeground(QColor("#f87171"))
+        return item
 
     def refresh_events(self):
-        """Initial load of events from SQLite."""
-        events = AppState.event_store.query(limit=20)
+        """Initial load of recent alarms from SQLite."""
         self.event_list.clear()
-        for e in events:
-            # We only show positive detections in the "Recent Events" sidebar for clarity
-            if e.get('is_detected'):
-                cam_name = AppState.cameras.get(e['camera_id'], {}).get('name', e['camera_id'])
-                ts_str = QDateTime.fromSecsSinceEpoch(int(e['timestamp'])).toString("HH:mm:ss")
-                item = QListWidgetItem(f"[{ts_str}] {cam_name}\nNesne Tespit Edildi")
-                item.setData(Qt.UserRole, {"ts": e['timestamp'], "cam_id": e['camera_id']})
-                self.event_list.addItem(item)
+        for e in AppState.event_store.query(limit=50, only_detected=True):
+            self.event_list.addItem(
+                self._event_item(e["camera_id"], e["timestamp"], e.get("label"), e.get("kind"))
+            )
 
     def populate_cameras(self):
         """Loads cameras from AppState and adds to grid."""

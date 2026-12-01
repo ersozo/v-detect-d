@@ -190,17 +190,6 @@ class PLCManager:
                 if event.get("label"):
                     self._camera_labels[camera_id] = event["label"]
 
-            if self._event_store:
-                try:
-                    self._event_store.log(
-                        camera_id=camera_id,
-                        is_detected=bool(event.get("is_detected")),
-                        obj_count=event.get("count", 0),
-                        timestamp=event.get("timestamp"),
-                    )
-                except Exception as e:
-                    logger.error("Event store error: %s", e)
-
     def _engine_for(self, camera_id: str, cam_cfg: dict) -> RuleEngine:
         ar = cam_cfg.get("alarm_rules") or {}
         key = json.dumps(ar, sort_keys=True, default=str)
@@ -291,18 +280,30 @@ class PLCManager:
                     # Camera saves snapshots while a rule alarm is active
                     self._send_command(camera_id, {"cmd": "set_alarm", "active": state})
                 is_cold_start_false = prev is None and not state
-                if self._alert_callback and not is_cold_start_false:
-                    try:
-                        self._alert_callback({
-                            "camera_id": camera_id,
-                            "is_detected": state,
-                            "timestamp": now,
-                            "count": 1 if state else 0,
-                            "kind": kind,
-                            "label": message or self._camera_labels.get(camera_id, "Nesne"),
-                        })
-                    except Exception as e:
-                        logger.error("Alert callback error: %s", e)
+                if not is_cold_start_false:
+                    alert = {
+                        "camera_id": camera_id,
+                        "is_detected": state,
+                        "timestamp": now,
+                        "count": 1 if state else 0,
+                        "kind": kind,
+                        "label": message or self._camera_labels.get(camera_id, "Nesne"),
+                    }
+                    # Audit trail: one row per alarm state change (not per frame)
+                    if self._event_store:
+                        try:
+                            self._event_store.log(
+                                camera_id=camera_id, is_detected=state,
+                                obj_count=alert["count"], timestamp=now,
+                                label=alert["label"] if state else None, kind=kind,
+                            )
+                        except Exception as e:
+                            logger.error("Event store error: %s", e)
+                    if self._alert_callback:
+                        try:
+                            self._alert_callback(alert)
+                        except Exception as e:
+                            logger.error("Alert callback error: %s", e)
 
             if camera_id not in active_ids and not state:
                 # Cleared and reported; forget it (its outputs are written
@@ -371,8 +372,7 @@ class PLCManager:
         loop = asyncio.get_running_loop()
 
         while self._running:
-            # Event logging touches SQLite; keep it off the UI thread
-            await loop.run_in_executor(None, self._drain_events)
+            self._drain_events()
             now = time.time()
             self._evaluate(now)
 

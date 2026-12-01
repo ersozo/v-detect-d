@@ -1,5 +1,6 @@
 import asyncio
 import queue
+import time
 
 import plc_manager
 
@@ -122,3 +123,24 @@ def test_disabled_plc_disconnected():
         task.cancel()
 
     asyncio.run(scenario())
+
+
+class FakeStore:
+    def __init__(self):
+        self.rows = []
+
+    def log(self, **kw):
+        self.rows.append(kw)
+
+
+def test_event_store_logs_state_changes_only():
+    q = queue.Queue()
+    pm, _, _ = make({"c1": {}}, {"c1": q})
+    store = FakeStore()
+    pm.set_event_store(store)
+    for detected in [False, False, True, True, True, False]:
+        q.put({"is_detected": detected, "label": "Insan"})
+        pm._drain_events()
+        pm._evaluate(time.time() + (plc_manager.OFF_DELAY_SECONDS + 0.1 if not detected else 0))
+    assert [r["is_detected"] for r in store.rows] == [True, False]
+    assert store.rows[0]["label"] == "Insan" and store.rows[0]["kind"] == "detection"

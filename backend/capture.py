@@ -5,6 +5,7 @@ Decoupled from detection — this module only reads frames.
 
 import logging
 import os
+import threading
 import time
 
 import cv2
@@ -17,46 +18,109 @@ os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = "rtsp_transport;tcp"
 
 
 class RTSPCapture:
-    """Thin wrapper around cv2.VideoCapture with reconnect logic."""
+    """cv2.VideoCapture wrapper with a background reader thread.
+
+    The reader thread decodes every frame as soon as it arrives and keeps
+    only the newest one, so:
+
+    * the processing loop always gets the *latest* frame (no FFmpeg buffer
+      latency when inference is slower than the camera), and
+    * each frame is handed out at most once (``read`` waits for a new one),
+      so a loop that keeps up (e.g. video recording, AI paused) sees every
+      frame at the camera's real rate.
+    """
 
     RECONNECT_DELAY = 2.0
+    READ_TIMEOUT = 5.0  # no new frame for this long -> treat as disconnected
 
     def __init__(self, url: str):
         self.url = url
         self._cap: cv2.VideoCapture | None = None
+        self._cond = threading.Condition()
+        self._frame: np.ndarray | None = None
+        self._seq = 0           # incremented for every decoded frame
+        self._last_read_seq = 0
+        self._failed = False
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
         self._connect()
 
+    # ------------------------------------------------------------------
     def _connect(self) -> None:
+        self._stop_reader()
         if self._cap is not None:
             self._cap.release()
 
         self._cap = cv2.VideoCapture(self.url, cv2.CAP_FFMPEG)
         self._cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
 
+        with self._cond:
+            self._frame = None
+            self._failed = False
+            self._last_read_seq = self._seq
+
         if self._cap.isOpened():
             logger.info("Connected: %s", self.url)
+            self._stop = threading.Event()
+            self._thread = threading.Thread(
+                target=self._reader, args=(self._cap, self._stop),
+                name="rtsp-reader", daemon=True,
+            )
+            self._thread.start()
         else:
             logger.warning("Failed to connect: %s", self.url)
 
-    def read(self) -> np.ndarray | None:
-        """Read a single frame, draining the internal buffer first."""
-        if self._cap is None or not self._cap.isOpened():
-            return None
+    def _reader(self, cap, stop: threading.Event) -> None:
+        while not stop.is_set():
+            ret, frame = cap.read()
+            with self._cond:
+                if not ret or frame is None:
+                    self._failed = True
+                    self._cond.notify_all()
+                    return
+                self._frame = frame
+                self._seq += 1
+                self._cond.notify_all()
 
-        # Drain stale buffered frame
-        self._cap.grab()
+    def _stop_reader(self) -> None:
+        if self._thread is not None:
+            self._stop.set()
+            self._thread.join(timeout=self.READ_TIMEOUT)
+            if self._thread.is_alive():
+                # Stuck inside cap.read(); releasing the capture underneath it
+                # would be unsafe, so abandon this capture object instead.
+                logger.warning("Reader thread did not stop; abandoning capture")
+                self._cap = None
+            self._thread = None
 
-        ret, frame = self._cap.read()
-        if not ret or frame is None:
+    # ------------------------------------------------------------------
+    def read(self, timeout: float | None = None) -> np.ndarray | None:
+        """Return the newest frame not returned before, waiting for one.
+
+        Returns None if the stream failed or no new frame arrived within
+        *timeout* (caller should then ``reconnect()``).
+        """
+        if self._thread is None:
             return None
-        return frame
+        timeout = self.READ_TIMEOUT if timeout is None else timeout
+        with self._cond:
+            ok = self._cond.wait_for(
+                lambda: self._seq != self._last_read_seq or self._failed,
+                timeout=timeout,
+            )
+            if not ok or self._seq == self._last_read_seq:
+                return None
+            self._last_read_seq = self._seq
+            return self._frame
 
     def reconnect(self) -> None:
         logger.info("Reconnecting to %s ...", self.url)
+        self._stop_reader()
         time.sleep(self.RECONNECT_DELAY)
         self._connect()
 
     def release(self) -> None:
+        self._stop_reader()
         if self._cap is not None:
             self._cap.release()
             self._cap = None

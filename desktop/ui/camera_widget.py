@@ -13,16 +13,29 @@ from desktop.core.app_state import AppState
 class CameraWorker(QThread):
     new_frame = Signal(object, str) # Emits (QImage, camera_id)
 
-    def __init__(self, camera_id, mp_queue):
+    def __init__(self, camera_id, queue_getter):
+        """*queue_getter()* returns the camera's current frame queue (or None).
+
+        The queue is looked up again whenever it changes or fails, so the
+        feed recovers automatically when the camera process is restarted
+        (health check, settings change) and gets new queues.
+        """
         super().__init__()
         self.camera_id = camera_id
-        self.mp_queue = mp_queue
+        self.queue_getter = queue_getter
         self.running = True
 
     def run(self):
+        q = None
         while self.running:
+            current = self.queue_getter()
+            if current is not q:
+                q = current
+            if q is None:
+                time.sleep(0.2)
+                continue
             try:
-                frame_bytes = self.mp_queue.get(timeout=0.2)
+                frame_bytes = q.get(timeout=0.2)
                 # Decode jpeg
                 np_arr = np.frombuffer(frame_bytes, np.uint8)
                 img = cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
@@ -37,9 +50,12 @@ class CameraWorker(QThread):
                     self.new_frame.emit(qimg.copy(), self.camera_id)
             except Empty:
                 continue
-            except Exception as e:
-                # Can be silent
-                time.sleep(1)
+            except (OSError, ValueError, EOFError):
+                # Queue closed (camera stopped/restarting): look it up again
+                q = None
+                time.sleep(0.2)
+            except Exception:
+                time.sleep(0.5)
 
     def stop(self):
         self.running = False
@@ -153,11 +169,11 @@ class CameraCard(QWidget):
 
             # Start worker if not running
             if not self.worker:
-                q = AppState.process_mgr.frame_queues.get(self.camera_id)
-                if q:
-                    self.worker = CameraWorker(self.camera_id, q)
-                    self.worker.new_frame.connect(self.video_widget.update_frame)
-                    self.worker.start()
+                frame_queues = AppState.process_mgr.frame_queues
+                cam_id = self.camera_id
+                self.worker = CameraWorker(cam_id, lambda: frame_queues.get(cam_id))
+                self.worker.new_frame.connect(self.video_widget.update_frame)
+                self.worker.start()
         else:
             self.toggle_btn.setText("Başlat")
             self.toggle_btn.setStyleSheet("background-color: #10b981; color: white; font-weight: bold;")

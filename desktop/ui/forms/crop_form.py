@@ -4,7 +4,7 @@ from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QWidget, QMessageBox
 )
 from PySide6.QtCore import Qt, QPointF, QRectF
-from PySide6.QtGui import QPainter, QColor, QPen, QImage, QFont
+from PySide6.QtGui import QPainter, QColor, QPen, QImage
 
 from desktop.core.app_state import AppState
 

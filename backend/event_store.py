@@ -1,7 +1,8 @@
-"""SQLite-backed event store for detection audit trail.
+"""SQLite-backed event store for the alarm audit trail.
 
-Each detection event is logged with camera_id, person count, and timestamp.
-The store is designed for append-heavy workloads with time-range queries.
+One row is written per alarm *state change* of a camera (alarm on / off),
+with a label describing what triggered it.  Rows older than the retention
+period are deleted on start-up.
 """
 
 import logging
@@ -18,9 +19,13 @@ CREATE TABLE IF NOT EXISTS events (
     camera_id   TEXT    NOT NULL,
     is_detected INTEGER NOT NULL DEFAULT 0,
     obj_count   INTEGER NOT NULL DEFAULT 0,
-    timestamp   REAL    NOT NULL
+    timestamp   REAL    NOT NULL,
+    label       TEXT,
+    kind        TEXT
 );
 """
+
+RETENTION_DAYS = 90
 _CREATE_INDEX = """
 CREATE INDEX IF NOT EXISTS idx_events_camera_ts
     ON events (camera_id, timestamp);
@@ -30,8 +35,9 @@ CREATE INDEX IF NOT EXISTS idx_events_camera_ts
 class EventStore:
     """Thread-safe SQLite event logger."""
 
-    def __init__(self, db_path: str):
+    def __init__(self, db_path: str, retention_days: int = RETENTION_DAYS):
         self._db_path = db_path
+        self._retention_days = retention_days
         self._lock = threading.Lock()
         self._conn: sqlite3.Connection | None = None
         self._init_db()
@@ -43,26 +49,45 @@ class EventStore:
         self._conn.execute("PRAGMA synchronous=NORMAL;")
         self._conn.execute(_CREATE_TABLE)
         self._conn.execute(_CREATE_INDEX)
+        # Migrate older databases: add columns introduced later
+        cols = {r[1] for r in self._conn.execute("PRAGMA table_info(events)")}
+        for col in ("label", "kind"):
+            if col not in cols:
+                self._conn.execute(f"ALTER TABLE events ADD COLUMN {col} TEXT")
         self._conn.commit()
+        self.prune()
         logger.info("Event store ready: %s", self._db_path)
 
+    def prune(self) -> int:
+        """Delete rows older than the retention period. Returns rows removed."""
+        if not self._retention_days:
+            return 0
+        cutoff = time.time() - self._retention_days * 86400
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM events WHERE timestamp < ?", (cutoff,))
+            self._conn.commit()
+        if cur.rowcount:
+            logger.info("Pruned %d events older than %d days", cur.rowcount, self._retention_days)
+        return cur.rowcount
+
     def log(self, camera_id: str, is_detected: bool, obj_count: int,
-            timestamp: float | None = None) -> None:
+            timestamp: float | None = None, label: str | None = None,
+            kind: str | None = None) -> None:
         ts = timestamp or time.time()
         with self._lock:
             # Try to insert into new schema, fallback if table exists with old schema
             try:
                 self._conn.execute(
-                    "INSERT INTO events (camera_id, is_detected, obj_count, timestamp) "
-                    "VALUES (?, ?, ?, ?)",
-                    (camera_id, int(is_detected), obj_count, ts),
+                    "INSERT INTO events (camera_id, is_detected, obj_count, timestamp, label, kind) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (camera_id, int(is_detected), obj_count, ts, label, kind),
                 )
             except sqlite3.OperationalError:
                 # Handle legacy schema
                 self._conn.execute(
-                    "INSERT INTO events (camera_id, person_detected, person_count, timestamp) "
-                    "VALUES (?, ?, ?, ?)",
-                    (camera_id, int(is_detected), obj_count, ts),
+                    "INSERT INTO events (camera_id, person_detected, person_count, timestamp, label, kind) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (camera_id, int(is_detected), obj_count, ts, label, kind),
                 )
             self._conn.commit()
 
@@ -73,6 +98,7 @@ class EventStore:
         to_ts: float | None = None,
         limit: int = 100,
         offset: int = 0,
+        only_detected: bool = False,
     ) -> list[dict]:
         clauses: list[str] = []
         params: list = []
@@ -87,26 +113,22 @@ class EventStore:
             clauses.append("timestamp <= ?")
             params.append(to_ts)
 
-        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        
-        # Try new schema first
-        try:
+        # Try new schema first, fall back to the legacy column names
+        rows = None
+        for det_col, cnt_col in (("is_detected", "obj_count"), ("person_detected", "person_count")):
+            conds = clauses + ([f"{det_col} = 1"] if only_detected else [])
+            where = f"WHERE {' AND '.join(conds)}" if conds else ""
             sql = (
-                f"SELECT id, camera_id, is_detected, obj_count, timestamp "
+                f"SELECT id, camera_id, {det_col}, {cnt_col}, timestamp, label, kind "
                 f"FROM events {where} ORDER BY timestamp DESC LIMIT ? OFFSET ?"
             )
-            with self._lock:
-                cursor = self._conn.execute(sql, params + [limit, offset])
-                rows = cursor.fetchall()
-        except sqlite3.OperationalError:
-            # Fallback for legacy schema
-            sql = (
-                f"SELECT id, camera_id, person_detected, person_count, timestamp "
-                f"FROM events {where} ORDER BY timestamp DESC LIMIT ? OFFSET ?"
-            )
-            with self._lock:
-                cursor = self._conn.execute(sql, params + [limit, offset])
-                rows = cursor.fetchall()
+            try:
+                with self._lock:
+                    rows = self._conn.execute(sql, params + [limit, offset]).fetchall()
+                break
+            except sqlite3.OperationalError:
+                continue
+        rows = rows or []
 
         return [
             {
@@ -115,6 +137,8 @@ class EventStore:
                 "is_detected": bool(r[2]),
                 "obj_count": r[3],
                 "timestamp": r[4],
+                "label": r[5],
+                "kind": r[6],
             }
             for r in rows
         ]

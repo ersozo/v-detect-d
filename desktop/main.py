@@ -1,18 +1,22 @@
+# NOTE: keep module-level imports light.  With the "spawn" start method
+# (Windows, macOS, frozen builds) every camera subprocess re-imports this
+# module; Qt, qasync and the application state are imported only in the
+# main process (inside main_loop / the __main__ block).
 import sys
 import os
 import asyncio
 import argparse
-import qasync
-from PySide6.QtWidgets import QApplication
 
 # Ensure python finds 'desktop' and 'backend'
-base_dir = os.path.dirname(os.path.dirname(__file__))
+base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, base_dir)
 sys.path.insert(1, os.path.join(base_dir, "backend"))
 from backend.version import VERSION
-from desktop.core.app_state import AppState
+
 
 async def main_loop(fullscreen=False):
+    from desktop.core.app_state import AppState
+
     print(f"Starting V-Detect Application v{VERSION}...")
     try:
         AppState.init()
@@ -73,6 +77,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="V-Detect Control Panel")
     parser.add_argument("--fullscreen", action="store_true", help="Start in fullscreen mode")
     args = parser.parse_args()
+
+    import qasync
+    from PySide6.QtWidgets import QApplication
 
     # Redirect stdout/stderr for windowed mode to prevent NoneType attribute 'write' error
     if getattr(sys, 'frozen', False) and sys.platform == "win32":

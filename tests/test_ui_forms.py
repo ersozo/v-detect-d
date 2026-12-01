@@ -1,7 +1,6 @@
 """Alarm rule dialog and camera form, driven headless (QT_QPA_PLATFORM=offscreen)."""
 
 import json
-import os
 
 import pytest
 
@@ -32,9 +31,8 @@ def ui(tmp_path_factory):
         "zones": [{"id": "z_a", "name": "Gövde", "points": [{"x": 0, "y": 0}, {"x": 9, "y": 0}, {"x": 9, "y": 9}]}],
     }}))
     (d / "plcs_db.json").write_text(json.dumps({"instances": {"p1": {"id": "p1", "name": "Ana PLC"}}}))
-    mp.setattr(AppState, "cameras", bcfg.load_cameras())
-    mp.setattr(AppState, "plc_config", bcfg.load_plc_config())
-    AppState.plc_mgr.set_cameras(AppState.cameras)
+    AppState._initialized = False
+    AppState.init()  # loads the files written above (lazy state, see #14)
     yield types_ns(app=app, AppState=AppState, load=bcfg.load_cameras, warnings=warnings)
     mp.undo()
 

@@ -1,7 +1,7 @@
 import time
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel,
-    QLineEdit, QPushButton, QComboBox, QCheckBox, QMessageBox, QGroupBox,
+    QLineEdit, QPushButton, QCheckBox, QMessageBox, QGroupBox,
     QListWidget, QListWidgetItem
 )
 from PySide6.QtCore import Qt
