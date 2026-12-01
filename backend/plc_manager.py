@@ -23,7 +23,7 @@ import time
 from queue import Empty
 from typing import TYPE_CHECKING
 
-from alarm_rules import ALL_ZONES, RuleEngine, rules_enabled
+from alarm_rules import ALL_ZONES, RuleEngine, _Debounce, rules_enabled
 from plc_client import SNAP7_AVAILABLE, LifeBit, connect_plc, read_bits, update_plc
 
 if TYPE_CHECKING:
@@ -36,8 +36,35 @@ OFF_DELAY_SECONDS = 0.8
 # A camera that has not published any event for this long (RTSP lost,
 # process hung) must not keep its last state forever.
 STALE_SECONDS = 5.0
+# A fault condition must persist this long before it is reported (and
+# must be gone this long before it is cleared) — avoids start-up flicker.
+FAULT_HOLD_SECONDS = 3.0
+# A freshly started camera may take a while (RTSP connect, model load)
+# before its first event; only then is "no images" a fault.
+STARTUP_GRACE_SECONDS = 60.0
+
+FAULT_NO_IMAGES = "Kameradan görüntü alınamıyor"
+FAULT_MODEL = "Model yüklenemedi"
+FAULT_TRIGGER = "PLC tetik biti okunamıyor"
+
 # Connection-relevant PLC fields; a change forces a reconnect
 _CONN_KEYS = ("ip", "rack", "slot", "enabled")
+
+
+def _fault_addr(o: dict | None) -> tuple | None:
+    """(plc_id, db, byte, bit) of a camera output's fault bit, or None."""
+    if not o or o.get("fault_byte_idx") is None or o.get("fault_bit_idx") is None:
+        return None
+    return (o.get("plc_id"), o.get("db_number"), int(o["fault_byte_idx"]), int(o["fault_bit_idx"]))
+
+
+def _plc_fault_addrs(config: dict) -> set[tuple]:
+    """Aggregate fault bit addresses of all PLC instances."""
+    out = set()
+    for plc_id, cfg in (config.get("instances") or {}).items():
+        if cfg.get("fault_byte") is not None and cfg.get("fault_bit") is not None:
+            out.add((plc_id, None, int(cfg["fault_byte"]), int(cfg["fault_bit"])))
+    return out
 
 
 def _addr(o: dict | None) -> tuple | None:
@@ -77,11 +104,20 @@ class PLCManager:
         self._engines: dict[str, tuple[str, RuleEngine]] = {}
         self._trigger_values: dict[tuple, bool] = {}  # (plc_id, db, byte, bit) -> value
 
+        # Camera fault monitoring
+        self._fault_state: dict[str, bool] = {}
+        self._fault_reason: dict[str, str] = {}
+        self._fault_db: dict[str, _Debounce] = {}
+        self._active_since: dict[str, float] = {}
+        self._fault_callback = None
+
     # ------------------------------------------------------------------
     # Configuration
     # ------------------------------------------------------------------
 
     def set_config(self, config: dict) -> None:
+        # A removed/moved aggregate fault bit is reset once
+        self._pending_clears |= _plc_fault_addrs(self._config) - _plc_fault_addrs(config)
         self._config = config
         instances = config.get("instances", {})
         for plc_id in list(self._plcs.keys()):
@@ -121,9 +157,9 @@ class PLCManager:
         bits = set()
         for cam in cameras.values():
             for o in cam.get("plc_outputs") or []:
-                a = _addr(o)
-                if a:
-                    bits.add(a)
+                for a in (_addr(o), _fault_addr(o)):
+                    if a:
+                        bits.add(a)
             for r in (cam.get("alarm_rules") or {}).get("rules", []):
                 a = _addr(r.get("plc_output"))
                 if a:
@@ -144,6 +180,14 @@ class PLCManager:
     def set_alert_callback(self, callback) -> None:
         """Set callback(event_dict) called on every camera alarm state change."""
         self._alert_callback = callback
+
+    def set_fault_callback(self, callback) -> None:
+        """callback(camera_id, faulted: bool, reason: str|None) on fault changes."""
+        self._fault_callback = callback
+
+    def get_fault(self, camera_id: str) -> str | None:
+        """Current fault reason of a camera, or None."""
+        return self._fault_reason.get(camera_id) if self._fault_state.get(camera_id) else None
 
     def set_event_queues(self, queues: dict) -> None:
         self._event_queues = queues
@@ -310,6 +354,68 @@ class PLCManager:
                 # False because unknown cameras count as False).
                 self._alert_state.pop(camera_id, None)
 
+        self._evaluate_faults(now, active_ids)
+
+    # ------------------------------------------------------------------
+    # Camera fault monitoring
+    # ------------------------------------------------------------------
+
+    def _fault_condition(self, camera_id: str, now: float) -> str | None:
+        """Raw (undebounced) fault reason of a running camera, or None."""
+        cam_cfg = self._cameras.get(camera_id) or {}
+        ts = self._last_event_ts.get(camera_id)
+        if ts is None:
+            started = self._active_since.get(camera_id, now)
+            return FAULT_NO_IMAGES if now - started > STARTUP_GRACE_SECONDS else None
+        if now - ts > STALE_SECONDS:
+            return FAULT_NO_IMAGES
+        if (self._last_event.get(camera_id) or {}).get("model_ok") is False:
+            return FAULT_MODEL
+        if rules_enabled(cam_cfg):
+            gate = (cam_cfg.get("alarm_rules") or {}).get("gate") or {}
+            if gate.get("mode") == "plc" and self._trigger_for(cam_cfg) is None:
+                return FAULT_TRIGGER
+        return None
+
+    def _evaluate_faults(self, now: float, active_ids: set) -> None:
+        for camera_id in list(active_ids | set(self._fault_state)):
+            if camera_id not in active_ids:
+                # Stopped on purpose (or deleted): not a fault
+                self._active_since.pop(camera_id, None)
+                self._fault_db.pop(camera_id, None)
+                reason, state = None, False
+            else:
+                self._active_since.setdefault(camera_id, now)
+                db = self._fault_db.setdefault(camera_id, _Debounce(FAULT_HOLD_SECONDS))
+                reason = self._fault_condition(camera_id, now)
+                state = db.update(reason is not None, now)
+                if state and reason:
+                    self._fault_reason[camera_id] = reason
+
+            prev = self._fault_state.get(camera_id, False)
+            if state != prev:
+                self._fault_state[camera_id] = state
+                shown = self._fault_reason.get(camera_id) if state else None
+                if state:
+                    logger.warning("Camera %s FAULT: %s", camera_id, shown)
+                else:
+                    logger.info("Camera %s fault cleared", camera_id)
+                if self._event_store:
+                    try:
+                        self._event_store.log(camera_id=camera_id, is_detected=state, obj_count=0,
+                                              timestamp=now, label=shown, kind="fault")
+                    except Exception as e:
+                        logger.error("Event store error: %s", e)
+                if self._fault_callback:
+                    try:
+                        self._fault_callback(camera_id, state, shown)
+                    except Exception as e:
+                        logger.error("Fault callback error: %s", e)
+
+            if camera_id not in active_ids:
+                self._fault_state.pop(camera_id, None)
+                self._fault_reason.pop(camera_id, None)
+
     def _send_command(self, camera_id: str, cmd: dict) -> None:
         if self._command_sender:
             try:
@@ -326,9 +432,11 @@ class PLCManager:
         outputs: list[tuple] = []
         triggers: list[tuple] = []
         aggregate = False
+        any_fault = False
 
         for cam_id, cam in self._cameras.items():
             cam_alarm = self._alert_state.get(cam_id, False)
+            cam_fault = self._fault_state.get(cam_id, False)
             mapped = False
 
             for o in cam.get("plc_outputs") or []:
@@ -338,6 +446,9 @@ class PLCManager:
                 a = _addr(o)
                 if a:
                     outputs.append((a[1], a[2], a[3], cam_alarm))
+                fa = _fault_addr(o)
+                if fa:
+                    outputs.append((fa[1], fa[2], fa[3], cam_fault))
 
             ar = cam.get("alarm_rules") or {}
             enabled = rules_enabled(cam)
@@ -353,9 +464,16 @@ class PLCManager:
                 a = _addr(gate.get("plc")) if gate.get("mode") == "plc" else None
                 if a and a[0] == plc_id:
                     triggers.append(a)
+                    mapped = True  # this PLC drives the camera's evaluation
 
             if mapped and cam_alarm:
                 aggregate = True
+            if mapped and cam_fault:
+                any_fault = True
+
+        plc_cfg = (self._config.get("instances") or {}).get(plc_id) or {}
+        if plc_cfg.get("fault_byte") is not None and plc_cfg.get("fault_bit") is not None:
+            outputs.append((None, int(plc_cfg["fault_byte"]), int(plc_cfg["fault_bit"]), any_fault))
 
         return aggregate, outputs, triggers
 

@@ -145,11 +145,17 @@ class PLCCameraMapping(BaseModel):
 
 
 class CameraPLCOutput(BaseModel):
-    """Links a camera to a specific PLC and (optionally) its own bit address."""
+    """Links a camera to a specific PLC and (optionally) its own bit addresses.
+
+    ``byte_idx/bit_idx``: camera alarm bit.  ``fault_byte_idx/fault_bit_idx``:
+    camera fault bit (same DB).  None = not used.
+    """
     plc_id: str
     db_number: Optional[int] = Field(default=None, ge=0)
     byte_idx: Optional[int] = Field(default=None, ge=0)
     bit_idx: Optional[int] = Field(default=None, ge=0, le=7)
+    fault_byte_idx: Optional[int] = Field(default=None, ge=0)
+    fault_bit_idx: Optional[int] = Field(default=None, ge=0, le=7)
 
 
 class PLCInstance(BaseModel):
@@ -165,6 +171,10 @@ class PLCInstance(BaseModel):
     lifebit_bit: int = 0
     detection_byte: int = 0
     detection_bit: int = 1
+    # Aggregate "camera fault" bit: 1 if any camera mapped to this PLC is
+    # faulted (no images, model not loaded, trigger unreadable). None = unused.
+    fault_byte: Optional[int] = Field(default=None, ge=0)
+    fault_bit: Optional[int] = Field(default=None, ge=0, le=7)
     # Map of camera_id -> mapping for this specific PLC
     camera_mappings: dict[str, PLCCameraMapping] = {}
 

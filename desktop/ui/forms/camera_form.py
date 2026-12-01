@@ -13,7 +13,7 @@ class CameraFormDialog(QDialog):
     def __init__(self, parent=None, camera_id=None):
         super().__init__(parent)
         self.setWindowTitle("Kamera Ayarları")
-        self.setMinimumWidth(1180)
+        self.setMinimumWidth(1250)
         self.camera_id = camera_id
         self.is_adding = camera_id is None
 
@@ -147,16 +147,16 @@ class CameraFormDialog(QDialog):
         # Column 4: PLC Settings Group
         plc_group = QGroupBox("PLC Ayarları")
         plc_layout = QVBoxLayout(plc_group)
-        self.plc_table = QTableWidget(0, 4)
-        self.plc_table.setHorizontalHeaderLabels(["PLC", "DB", "Byte", "Bit"])
+        self.plc_table = QTableWidget(0, 6)
+        self.plc_table.setHorizontalHeaderLabels(["PLC", "DB", "Alarm\nByte", "Alarm\nBit", "Arıza\nByte", "Arıza\nBit"])
         hdr = self.plc_table.horizontalHeader()
         hdr.setSectionResizeMode(0, QHeaderView.Stretch)
-        for col in (1, 2, 3):
+        for col in (1, 2, 3, 4, 5):
             hdr.setSectionResizeMode(col, QHeaderView.ResizeToContents)
-        self.plc_table.setMinimumWidth(400)
+        self.plc_table.setMinimumWidth(470)
         self.plc_table.verticalHeader().setVisible(False)
         plc_layout.addWidget(QLabel("Alarm işaretli PLC'lere gönderilir.\n"
-                                    "Byte 'Yok' ise sadece PLC'nin ortak tespit biti kullanılır."))
+                                    "Byte 'Yok' ise o bit kullanılmaz (PLC'nin ortak bitleri yine yazılır)."))
         plc_layout.addWidget(self.plc_table)
         cols_layout.addWidget(plc_group)
 
@@ -232,6 +232,17 @@ class CameraFormDialog(QDialog):
             self.plc_table.setCellWidget(row, 2, byte)
             self.plc_table.setCellWidget(row, 3, bit)
 
+            fbyte = QSpinBox(); fbyte.setRange(-1, 65535); fbyte.setSpecialValueText("Yok")
+            fbit = QSpinBox(); fbit.setRange(0, 7)
+            fbyte.setToolTip("Kamera arızası biti (görüntü yok, model yüklenemedi, tetik okunamıyor)")
+            if out and out.get("fault_byte_idx") is not None:
+                fbyte.setValue(out["fault_byte_idx"])
+                fbit.setValue(out.get("fault_bit_idx") or 0)
+            else:
+                fbyte.setValue(-1)
+            self.plc_table.setCellWidget(row, 4, fbyte)
+            self.plc_table.setCellWidget(row, 5, fbit)
+
     def save(self):
         try:
             req_id = self.camera_id or f"cam_{int(time.time()*1000)}"
@@ -275,11 +286,14 @@ class CameraFormDialog(QDialog):
                 if item.checkState() != Qt.Checked:
                     continue
                 byte_idx = self.plc_table.cellWidget(row, 2).value()
+                fault_byte = self.plc_table.cellWidget(row, 4).value()
                 cam_data["plc_outputs"].append({
                     "plc_id": item.data(Qt.UserRole),
                     "db_number": self.plc_table.cellWidget(row, 1).value() or None,
                     "byte_idx": byte_idx if byte_idx >= 0 else None,
                     "bit_idx": self.plc_table.cellWidget(row, 3).value() if byte_idx >= 0 else None,
+                    "fault_byte_idx": fault_byte if fault_byte >= 0 else None,
+                    "fault_bit_idx": self.plc_table.cellWidget(row, 5).value() if fault_byte >= 0 else None,
                 })
 
             # Validate and generate URL via Pydantic model

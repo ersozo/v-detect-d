@@ -87,9 +87,12 @@ def test_alarm_rules_dialog_and_camera_form(ui):
     f.plc_table.item(0, 0).setCheckState(Qt.Checked)
     f.plc_table.cellWidget(0, 2).setValue(2)
     f.plc_table.cellWidget(0, 3).setValue(6)
+    f.plc_table.cellWidget(0, 4).setValue(2)
+    f.plc_table.cellWidget(0, 5).setValue(7)
     f.save()
     cam = ui.load()["cam_1"]
-    assert cam["plc_outputs"] == [{"plc_id": "p1", "db_number": None, "byte_idx": 2, "bit_idx": 6}]
+    assert cam["plc_outputs"] == [{"plc_id": "p1", "db_number": None, "byte_idx": 2, "bit_idx": 6,
+                                   "fault_byte_idx": 2, "fault_bit_idx": 7}]
     assert cam["alarm_rules"]["rules"][0]["id"] == ids[0]           # preserved
     assert cam["data_collection"] == {"enabled": False, "mode": "video", "interval": 7}
 
@@ -98,3 +101,20 @@ def test_alarm_rules_dialog_and_camera_form(ui):
     f2.save()
     assert ui.load()["cam_1"]["plc_outputs"][0]["byte_idx"] is None
     assert ("p1", None, 2, 6) in ui.AppState.plc_mgr._pending_clears
+
+
+def test_plc_form_fault_bit(ui):
+    from desktop.ui.forms.plc_form import PLCFormDialog
+
+    f = PLCFormDialog(plc_id="p1")
+    assert f.fault_byte_input.text() == ""
+    f.fault_byte_input.setText("5")
+    f.save()
+    assert f.result() != 1 and "birlikte" in ui.warnings[-1]   # bit missing
+    f.fault_bit_input.setText("3")
+    f.save()
+    assert f.result() == 1
+    inst = ui.AppState.plc_config["instances"]["p1"]
+    assert inst["fault_byte"] == 5 and inst["fault_bit"] == 3
+    f2 = PLCFormDialog(plc_id="p1")
+    assert f2.fault_byte_input.text() == "5" and f2.fault_bit_input.text() == "3"

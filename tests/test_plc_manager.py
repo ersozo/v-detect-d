@@ -144,3 +144,125 @@ def test_event_store_logs_state_changes_only():
         pm._evaluate(time.time() + (plc_manager.OFF_DELAY_SECONDS + 0.1 if not detected else 0))
     assert [r["is_detected"] for r in store.rows] == [True, False]
     assert store.rows[0]["label"] == "Insan" and store.rows[0]["kind"] == "detection"
+
+
+# ---------------------------------------------------------------------------
+# Camera fault monitoring
+# ---------------------------------------------------------------------------
+
+FAULT_CAM = {"c1": {"id": "c1", "plc_outputs": [
+    {"plc_id": "p1", "byte_idx": 2, "bit_idx": 0, "fault_byte_idx": 2, "fault_bit_idx": 1}]}}
+FAULT_PLC = {"instances": {"p1": dict(PLC, fault_byte=5, fault_bit=0)}}
+
+
+def _fault_mgr(cams=FAULT_CAM):
+    q = queue.Queue()
+    pm, _, _ = make(cams, {"c1": q})
+    pm.set_config(FAULT_PLC)
+    faults, store = [], FakeStore()
+    pm.set_fault_callback(lambda cid, f, r: faults.append((cid, f, r)))
+    pm.set_event_store(store)
+    return pm, q, faults, store
+
+
+def _feed(pm, q, event):
+    q.put(event)
+    pm._drain_events()
+
+
+def _outputs(pm):
+    return {(b, bit): v for (_db, b, bit, v) in pm._plc_io_plan("p1")[1]}
+
+
+def test_startup_grace_then_no_images_fault():
+    pm, q, faults, _ = _fault_mgr()
+    t0 = time.time()
+    pm._evaluate(t0)
+    pm._evaluate(t0 + plc_manager.STARTUP_GRACE_SECONDS - 1)
+    assert faults == []                                     # still starting up
+    pm._evaluate(t0 + plc_manager.STARTUP_GRACE_SECONDS + 1)
+    pm._evaluate(t0 + plc_manager.STARTUP_GRACE_SECONDS + 1 + plc_manager.FAULT_HOLD_SECONDS)
+    assert faults == [("c1", True, plc_manager.FAULT_NO_IMAGES)]
+
+
+def test_stale_fault_raised_and_cleared_with_bits():
+    pm, q, faults, store = _fault_mgr()
+    _feed(pm, q, {"is_detected": False, "model_ok": True})
+    t = pm._last_event_ts["c1"]
+    pm._evaluate(t)
+    assert _outputs(pm)[(2, 1)] is False and _outputs(pm)[(5, 0)] is False
+
+    stale = t + plc_manager.STALE_SECONDS + 1
+    pm._evaluate(stale)
+    assert faults == []                                     # must persist FAULT_HOLD
+    pm._evaluate(stale + plc_manager.FAULT_HOLD_SECONDS)
+    assert faults == [("c1", True, plc_manager.FAULT_NO_IMAGES)]
+    assert pm.get_fault("c1") == plc_manager.FAULT_NO_IMAGES
+    assert _outputs(pm)[(2, 1)] is True                     # camera fault bit
+    assert _outputs(pm)[(5, 0)] is True                     # PLC aggregate fault bit
+    assert store.rows[-1]["kind"] == "fault" and store.rows[-1]["is_detected"] is True
+
+    # Images come back -> cleared after hold
+    _feed(pm, q, {"is_detected": False, "model_ok": True})
+    t2 = pm._last_event_ts["c1"]
+    pm._evaluate(t2)
+    pm._evaluate(t2 + plc_manager.FAULT_HOLD_SECONDS)
+    # keep the event fresh for the second evaluation
+    _feed(pm, q, {"is_detected": False, "model_ok": True})
+    pm._last_event_ts["c1"] = t2 + plc_manager.FAULT_HOLD_SECONDS
+    pm._evaluate(t2 + plc_manager.FAULT_HOLD_SECONDS)
+    assert faults[-1] == ("c1", False, None)
+    assert _outputs(pm)[(2, 1)] is False and _outputs(pm)[(5, 0)] is False
+
+
+def test_model_not_loaded_is_fault():
+    pm, q, faults, _ = _fault_mgr()
+    _feed(pm, q, {"is_detected": False, "model_ok": False, "evaluated": False})
+    t = pm._last_event_ts["c1"]
+    pm._evaluate(t)
+    pm._last_event_ts["c1"] = t + plc_manager.FAULT_HOLD_SECONDS
+    pm._evaluate(t + plc_manager.FAULT_HOLD_SECONDS)
+    assert faults == [("c1", True, plc_manager.FAULT_MODEL)]
+
+
+def test_unreadable_trigger_is_fault():
+    cams = {"c1": dict(RULE_CAM["c1"])}
+    pm, q, faults, _ = _fault_mgr(cams)
+    _feed(pm, q, dict(EVENT, model_ok=True))
+    t = pm._last_event_ts["c1"]
+    pm._evaluate(t)                                         # trigger never read
+    pm._last_event_ts["c1"] = t + plc_manager.FAULT_HOLD_SECONDS
+    pm._evaluate(t + plc_manager.FAULT_HOLD_SECONDS)
+    assert faults == [("c1", True, plc_manager.FAULT_TRIGGER)]
+
+
+def test_data_collection_is_not_fault():
+    pm, q, faults, _ = _fault_mgr()
+    _feed(pm, q, {"is_detected": False, "model_ok": True, "evaluated": False})
+    t = pm._last_event_ts["c1"]
+    pm._evaluate(t)
+    pm._last_event_ts["c1"] = t + 10
+    pm._evaluate(t + 10)
+    assert faults == []
+
+
+def test_stopped_camera_fault_cleared():
+    pm, q, faults, _ = _fault_mgr()
+    t0 = time.time()
+    pm._evaluate(t0)
+    late = t0 + plc_manager.STARTUP_GRACE_SECONDS + 1
+    pm._evaluate(late)
+    pm._evaluate(late + plc_manager.FAULT_HOLD_SECONDS)
+    assert faults[-1][1] is True
+    pm.set_event_queues({})                                 # user stopped the camera
+    pm._evaluate(late + plc_manager.FAULT_HOLD_SECONDS + 0.1)
+    assert faults[-1] == ("c1", False, None)
+    assert pm.get_fault("c1") is None
+
+
+def test_removed_fault_bits_cleared_once():
+    pm, _, _, _ = _fault_mgr()
+    pm.set_config({"instances": {"p1": dict(PLC)}})         # aggregate fault bit removed
+    pm.set_cameras({"c1": {"plc_outputs": [{"plc_id": "p1", "byte_idx": 2, "bit_idx": 0}]}})
+    assert ("p1", None, 5, 0) in pm._pending_clears
+    assert ("p1", None, 2, 1) in pm._pending_clears

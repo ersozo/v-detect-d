@@ -122,8 +122,9 @@ class MainWindow(QMainWindow):
         self.populate_cameras()
         self.refresh_events()
 
-        # Connect alert callback from backend to UI
+        # Connect alert / fault callbacks from backend to UI
         AppState.plc_mgr.set_alert_callback(self.on_alert_received)
+        AppState.plc_mgr.set_fault_callback(self.on_fault_changed)
 
     @Slot(dict)
     def on_alert_received(self, event):
@@ -140,6 +141,19 @@ class MainWindow(QMainWindow):
             card = self.camera_cards.get(cam_id)
             if card:
                 card.set_alarm_visual(detected)
+
+        QTimer.singleShot(0, update_ui)
+
+    def on_fault_changed(self, cam_id, faulted, reason):
+        def update_ui():
+            self.add_event_item({
+                "camera_id": cam_id, "timestamp": QDateTime.currentSecsSinceEpoch(),
+                "label": reason if faulted else None,
+                "kind": "fault" if faulted else "fault_cleared",
+            })
+            card = self.camera_cards.get(cam_id)
+            if card:
+                card.set_fault_visual(reason if faulted else None)
 
         QTimer.singleShot(0, update_ui)
 
@@ -183,6 +197,8 @@ class MainWindow(QMainWindow):
         if not data or not isinstance(data, dict):
             return
 
+        if str(data.get("kind") or "").startswith("fault"):
+            return  # fault entries have no snapshot
         ts = data.get("ts")
         cam_id = data.get("cam_id")
         from backend.snapshots import find_snapshot
@@ -204,11 +220,16 @@ class MainWindow(QMainWindow):
         if kind == "rule":
             # e.g. "Gövde: Vida < 4 (görülen 2)"
             text = f"[{ts}] {cam_name}\n{label or ''}"
+        elif kind == "fault":
+            text = f"[{ts}] {cam_name}\n⚠ Kamera arızası: {label or ''}"
+        elif kind == "fault_cleared":
+            text = f"[{ts}] {cam_name}\nArıza giderildi"
         else:
             text = f"[{ts}] {cam_name}\n{label or 'Nesne'} Tespit Edildi"
         item = QListWidgetItem(text)
-        item.setData(Qt.UserRole, {"ts": timestamp, "cam_id": camera_id})
-        item.setForeground(QColor("#f87171"))
+        item.setData(Qt.UserRole, {"ts": timestamp, "cam_id": camera_id, "kind": kind})
+        colors = {"fault": "#f59e0b", "fault_cleared": "#34d399"}
+        item.setForeground(QColor(colors.get(kind, "#f87171")))
         return item
 
     def refresh_events(self):
@@ -237,6 +258,7 @@ class MainWindow(QMainWindow):
             card.double_clicked.connect(self.on_camera_double_clicked)
             self.grid_layout.addWidget(card, row, col)
             self.camera_cards[cam_id] = card
+            card.set_fault_visual(AppState.plc_mgr.get_fault(cam_id))  # keep badge after refresh
             idx += 1
 
         # Sync PLC queues once all cards are potentially started

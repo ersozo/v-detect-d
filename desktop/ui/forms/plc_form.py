@@ -75,6 +75,19 @@ class PLCFormDialog(QDialog):
         sig_layout.addWidget(QLabel("Tetik (Detection) Bit:"), 1, 2)
         sig_layout.addWidget(self.det_bit_input, 1, 3)
 
+        self.fault_byte_input = QLineEdit()
+        self.fault_bit_input = QLineEdit()
+        for w in (self.fault_byte_input, self.fault_bit_input):
+            w.setPlaceholderText("boş = kullanılmaz")
+        self.fault_byte_input.setToolTip(
+            "Bu PLC'ye bağlı kameralardan herhangi biri arızalıysa (görüntü yok, "
+            "model yüklenemedi, tetik biti okunamıyor) 1 olur."
+        )
+        sig_layout.addWidget(QLabel("Kamera Arızası Byte:"), 2, 0)
+        sig_layout.addWidget(self.fault_byte_input, 2, 1)
+        sig_layout.addWidget(QLabel("Kamera Arızası Bit:"), 2, 2)
+        sig_layout.addWidget(self.fault_bit_input, 2, 3)
+
         layout.addWidget(sig_group)
 
 
@@ -110,6 +123,9 @@ class PLCFormDialog(QDialog):
         self.lb_bit_input.setText(str(d.get("lifebit_bit")))
         self.det_byte_input.setText(str(d.get("detection_byte")))
         self.det_bit_input.setText(str(d.get("detection_bit")))
+        fb, fbit = d.get("fault_byte"), d.get("fault_bit")
+        self.fault_byte_input.setText("" if fb is None else str(fb))
+        self.fault_bit_input.setText("" if fbit is None else str(fbit))
 
 
     def save(self):
@@ -126,8 +142,14 @@ class PLCFormDialog(QDialog):
                 "lifebit_byte": int(self.lb_byte_input.text() or 0),
                 "lifebit_bit": int(self.lb_bit_input.text() or 0),
                 "detection_byte": int(self.det_byte_input.text() or 0),
-                "detection_bit": int(self.det_bit_input.text() or 0)
+                "detection_bit": int(self.det_bit_input.text() or 0),
             }
+            fb = self.fault_byte_input.text().strip()
+            fbit = self.fault_bit_input.text().strip()
+            if bool(fb) != bool(fbit):
+                raise ValueError("Kamera arızası için Byte ve Bit birlikte girilmeli (veya ikisi de boş).")
+            data["fault_byte"] = int(fb) if fb else None
+            data["fault_bit"] = int(fbit) if fbit else None
 
             # Validate with Pydantic model
             plc_obj = PLCInstance(**data)

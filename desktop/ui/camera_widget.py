@@ -131,7 +131,14 @@ class CameraCard(QWidget):
         self.record_settings_btn.clicked.connect(self.open_record_settings)
         self.record_settings_btn.setToolTip("Veri Toplama Ayarları")
 
+        self.fault_label = QLabel("")
+        self.fault_label.setStyleSheet(
+            "background-color: #b45309; color: white; font-weight: bold; padding: 2px 6px; border-radius: 4px;"
+        )
+        self.fault_label.setVisible(False)
+
         self.header_layout.addWidget(self.name_label)
+        self.header_layout.addWidget(self.fault_label)
         self.header_layout.addStretch()
         self.header_layout.addWidget(self.toggle_btn)
         self.header_layout.addWidget(self.record_settings_btn)
@@ -210,6 +217,13 @@ class CameraCard(QWidget):
             self.setStyleSheet("CameraCard { background-color: #111827; border: 1px solid #374151; border-radius: 6px; }")
             name = cam_data.get("name", f"Kamera {self.camera_id}")
             self.name_label.setText(name)
+
+    def set_fault_visual(self, reason: str | None):
+        """Show/hide the camera fault badge (reason=None clears it)."""
+        if reason:
+            self.fault_label.setText(f"⚠ Arıza: {reason}")
+            self.fault_label.setToolTip(reason)
+        self.fault_label.setVisible(bool(reason))
 
     def toggle_camera(self):
         cam_data = AppState.cameras.get(self.camera_id, {})
