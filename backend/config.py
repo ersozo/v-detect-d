@@ -47,6 +47,7 @@ PLC_CONFIG_FILE = os.path.join(DATA_DIR, "plc_config.json")
 PLCS_DB_FILE = os.path.join(DATA_DIR, "plcs_db.json")
 CAPTURES_DIR = os.path.join(DATA_DIR, "captures")
 EVENTS_DB_PATH = os.path.join(DATA_DIR, "events.db")
+LOGS_DIR = os.path.join(DATA_DIR, "logs")
 
 # --- Safe JSON persistence helpers ---
 def _atomic_write_json(path: str, data) -> None:

@@ -14,12 +14,16 @@ sys.path.insert(1, os.path.join(base_dir, "backend"))
 from backend.version import VERSION
 
 
-async def main_loop(fullscreen=False):
+async def main_loop(fullscreen=False, main_logging=None):
+    import logging
     from desktop.core.app_state import AppState
 
-    print(f"Starting V-Detect Application v{VERSION}...")
+    log = logging.getLogger("vdetect")
+    log.info("Starting V-Detect Application v%s", VERSION)
+    if main_logging:
+        log.info("Log file: %s", main_logging.log_file)
     try:
-        AppState.init()
+        AppState.init(main_logging)
 
         # Start backend components for enabled cameras
         for cam_id, cam_data in AppState.cameras.items():
@@ -29,10 +33,8 @@ async def main_loop(fullscreen=False):
         AppState.plc_mgr.set_event_queues(AppState.process_mgr.event_queues)
         
         plc_task = asyncio.create_task(AppState.plc_mgr.run())
-    except Exception as e:
-        print(f"CRITICAL: Failed to initialize backend components: {e}")
-        import traceback
-        traceback.print_exc()
+    except Exception:
+        log.critical("Failed to initialize backend components", exc_info=True)
         return
 
     async def on_restart(cam_id):
@@ -112,6 +114,12 @@ if __name__ == "__main__":
         except:
             pass
 
+    # Central logging: log file + log window (+ console in development).
+    # Camera processes send their records to this process.
+    from backend.config import LOGS_DIR
+    from backend.logging_setup import setup_main_logging
+    main_logging = setup_main_logging(LOGS_DIR)
+
     app = QApplication.instance() or QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
     
@@ -121,6 +129,7 @@ if __name__ == "__main__":
     
     try:
         with loop:
-            loop.run_until_complete(main_loop(fullscreen=args.fullscreen))
+            loop.run_until_complete(main_loop(fullscreen=args.fullscreen, main_logging=main_logging))
     finally:
         app.quit()
+        main_logging.shutdown()

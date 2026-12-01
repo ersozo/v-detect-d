@@ -177,6 +177,20 @@ automatically (legacy `person_*` columns renamed, new columns added).
 Double-clicking an alarm in the sidebar opens the snapshot closest to the event time (±5 s) in
 `captures/<camera>/detections/<YY.MM.DD>/<unix-seconds>.jpg`.
 
+## Logging (`logging_setup.py`, `log_window.py`)
+
+Camera processes send their log records to the main process through a multiprocessing queue (`QueueHandler` →
+`QueueListener`). The main process writes every record, tagged with its source (camera, `PLC`, `Sistem`), to:
+
+- `<data>/logs/vdetect.log` — rotating, 5 MB × 5 files, kept in the field where no console exists;
+- an in-memory buffer (last 5000 lines) shown live in the **Kayıtlar** window (level / source filters, search,
+  "open log folder");
+- the console, in development runs only.
+
+Passwords in RTSP URLs are masked (`rtsp://user:***@host`) before anything is written. Native OpenCV/FFmpeg
+messages (e.g. `[tcp @ …] Connection refused`) bypass Python logging and only appear on a console; V-Detect's own
+"Failed to connect" / "Reconnecting" messages carry the same information.
+
 ## Configuration Persistence (`config.py`)
 
 `cameras_db.json` and `plcs_db.json` are written atomically (temp file + `fsync` + replace) and the previous version is kept
@@ -203,6 +217,7 @@ desktop/
 └── ui/
     ├── main_window.py      Dashboard: camera grid, full-screen toggle, event sidebar
     ├── camera_widget.py    CameraCard + CameraWorker (frame decoding thread), alarm/fault visuals
+    ├── log_window.py       "Kayıtlar": live log viewer with filters
     └── forms/
         ├── camera_form.py          Connection, AI, image and PLC output settings (+ validation)
         ├── alarm_rule_form.py      Alarm rule editor with live counts
@@ -222,6 +237,7 @@ backend/
 ├── process_manager.py      Camera process lifecycle, IPC, capture folders, health check
 ├── event_store.py          SQLite audit trail (state changes, retention, migrations)
 ├── snapshots.py            Find the snapshot nearest to an event time
+├── logging_setup.py        Central logging: child→main queue, rotating file, UI buffer, masking
 ├── config.py               Paths and crash-safe JSON persistence
 ├── models.py               Pydantic models (cameras, zones, rules, PLCs)
 ├── translations.py         COCO class names → Turkish
@@ -241,6 +257,7 @@ data/                       Development data (git-ignored). Installed builds use
 ├── cameras_db.json (+ .bak) Camera definitions, zones, alarm rules, PLC outputs
 ├── plcs_db.json    (+ .bak) PLC instances
 ├── events.db               Alarm / fault audit trail
+├── logs/vdetect.log        Application log (rotating)
 ├── models/                 YOLO weights and exports
 └── captures/<camera name>/
     ├── detections/<YY.MM.DD>/   Alarm snapshots

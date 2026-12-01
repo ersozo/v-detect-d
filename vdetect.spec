@@ -100,6 +100,8 @@ a = Analysis(
         # backend modules are also imported by their top-level names
         # (backend/ is on sys.path), e.g. inside the camera subprocess
         'desktop.autostart',
+        'desktop.ui.log_window',
+        'backend.logging_setup', 'logging_setup',
         'alarm_rules', 'snapshots', 'camera_process', 'capture', 'detector',
         'config', 'models', 'plc_client', 'plc_manager', 'process_manager',
         'event_store', 'translations', 'version',

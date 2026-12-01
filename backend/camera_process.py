@@ -210,6 +210,7 @@ class CameraProcess(multiprocessing.Process):
         crop_w: int = 0,
         crop_h: int = 0,
         rules_mode: bool = False,
+        log_queue=None,  # multiprocessing.Queue for central logging (optional)
     ):
         super().__init__(daemon=True, name=f"Camera-{camera_id}")
         self.camera_id = camera_id
@@ -232,6 +233,7 @@ class CameraProcess(multiprocessing.Process):
         # is; it tells us via "set_alarm" so snapshots follow rule alarms
         # instead of every detection.
         self.rules_mode = rules_mode
+        self.log_queue = log_queue
         self.external_alarm = False
         # IPC channels
         self.frame_queue = frame_queue
@@ -259,10 +261,16 @@ class CameraProcess(multiprocessing.Process):
             0, os.path.dirname(os.path.abspath(__file__))
         )
 
-        logging.basicConfig(
-            level=logging.INFO,
-            format=f"[%(levelname)s] [cam:{self.camera_id}] %(message)s",
-        )
+        if self.log_queue is not None:
+            # Everything logged in this process goes to the main process
+            # (log file + log window), tagged with the camera id.
+            from logging_setup import setup_child_logging
+            setup_child_logging(self.log_queue, self.camera_id)
+        else:
+            logging.basicConfig(
+                level=logging.INFO,
+                format=f"[%(levelname)s] [cam:{self.camera_id}] %(message)s",
+            )
         self.log = logging.getLogger(f"camera.{self.camera_id}")
         log = self.log # Compatibility with old references in run()
 

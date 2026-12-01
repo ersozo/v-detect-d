@@ -21,10 +21,11 @@ class AppState:
     event_store = None
     cameras: dict = {}
     plc_config: dict = {}
+    logging = None  # backend.logging_setup.MainLogging (log file, buffer, queue)
     _initialized = False
 
     @classmethod
-    def init(cls) -> None:
+    def init(cls, main_logging=None) -> None:
         if cls._initialized:
             return
         import backend.config as cfg
@@ -32,7 +33,11 @@ class AppState:
         from backend.plc_manager import PLCManager
         from backend.process_manager import ProcessManager
 
-        cls.process_mgr = ProcessManager(img_path=cfg.CAPTURES_DIR)
+        cls.logging = main_logging
+        cls.process_mgr = ProcessManager(
+            img_path=cfg.CAPTURES_DIR,
+            log_queue=main_logging.queue if main_logging else None,
+        )
         cls.plc_mgr = PLCManager()
         cls.event_store = EventStore(cfg.EVENTS_DB_PATH)
         cls.cameras = cfg.load_cameras()

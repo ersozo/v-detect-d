@@ -23,8 +23,9 @@ def capture_folder_name(camera_name: str) -> str:
 
 
 class ProcessManager:
-    def __init__(self, img_path: str):
+    def __init__(self, img_path: str, log_queue=None):
         self.img_path = img_path
+        self.log_queue = log_queue  # camera processes log through this queue
         self.processes: dict[str, CameraProcess] = {}
         self.frame_queues: dict[str, multiprocessing.Queue] = {}
         self.event_queues: dict[str, multiprocessing.Queue] = {}
@@ -91,6 +92,7 @@ class ProcessManager:
             stop_event=stop_e,
             detect_classes=effective_detect_classes(camera_config),
             rules_mode=rules_enabled(camera_config),
+            log_queue=self.log_queue,
             custom_model=camera_config.get("custom_model"),
             crop_enabled=camera_config.get("crop_enabled", False),
             crop_x=camera_config.get("crop_x", 0),

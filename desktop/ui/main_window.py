@@ -60,6 +60,13 @@ class MainWindow(QMainWindow):
         self.header_layout.addWidget(self.add_cam_btn)
         self.header_layout.addWidget(self.toggle_sidebar_btn)
 
+        self.log_btn = QPushButton("Kayıtlar")
+        self.log_btn.setStyleSheet(button_style_panel)
+        self.log_btn.setToolTip("Uygulama kayıtları (kamera bağlantısı, PLC, hatalar)")
+        self.log_btn.clicked.connect(self.open_log_window)
+        self.header_layout.addWidget(self.log_btn)
+        self.log_window = None
+
         self.plc_set_btn.clicked.connect(self.open_plc_settings)
         self.add_cam_btn.clicked.connect(self.open_camera_form)
         self.toggle_sidebar_btn.clicked.connect(self.toggle_sidebar)
@@ -188,6 +195,14 @@ class MainWindow(QMainWindow):
             QDesktopServices.openUrl(QUrl.fromLocalFile(CAPTURES_DIR))
         else:
             QMessageBox.information(self, "Bilgi", "Henüz kaydedilmiş bir görsel bulunamadı.")
+
+    def open_log_window(self):
+        from desktop.ui.log_window import LogWindow
+        if self.log_window is None:
+            self.log_window = LogWindow(self)
+        self.log_window.show()
+        self.log_window.raise_()
+        self.log_window.activateWindow()
 
     def toggle_sidebar(self):
         self.sidebar.setVisible(not self.sidebar.isVisible())
