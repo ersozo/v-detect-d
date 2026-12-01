@@ -17,6 +17,11 @@ from camera_process import CameraProcess
 logger = logging.getLogger(__name__)
 
 
+def capture_folder_name(camera_name: str) -> str:
+    """Folder name used for a camera's captures (file-system safe)."""
+    return re.sub(r'[^\w\-_\. ]', '_', camera_name or "Unnamed")
+
+
 class ProcessManager:
     def __init__(self, img_path: str):
         self.img_path = img_path
@@ -46,8 +51,8 @@ class ProcessManager:
         stop_e = multiprocessing.Event()
 
         # Sanitized name for directory
-        safe_name = re.sub(r'[^\w\-_\. ]', '_', camera_config.get("name", "Unnamed"))
-        
+        safe_name = capture_folder_name(camera_config.get("name", "Unnamed"))
+
         old_folder_name = f"{camera_id}_{safe_name}"
         old_cam_captures = os.path.join(self.img_path, old_folder_name)
         new_cam_captures = os.path.join(self.img_path, safe_name)
@@ -156,8 +161,28 @@ class ProcessManager:
         if not config:
             return os.path.join(self.img_path, camera_id)
 
-        safe_name = re.sub(r'[^\w\-_\. ]', '_', config.get("name", "Unnamed"))
-        return os.path.join(self.img_path, safe_name)
+        return os.path.join(self.img_path, capture_folder_name(config.get("name", "Unnamed")))
+
+    def rename_capture_dir(self, old_name: str, new_name: str) -> bool:
+        """Move a camera's capture folder after a rename. Returns True if moved.
+
+        Leaves everything as is if the new folder already exists (never
+        merges or overwrites existing captures).
+        """
+        old_dir = os.path.join(self.img_path, capture_folder_name(old_name))
+        new_dir = os.path.join(self.img_path, capture_folder_name(new_name))
+        if old_dir == new_dir or not os.path.isdir(old_dir):
+            return False
+        if os.path.exists(new_dir):
+            logger.warning("Capture folder %s already exists; keeping %s as is", new_dir, old_dir)
+            return False
+        try:
+            os.rename(old_dir, new_dir)
+            logger.info("Capture folder renamed: %s -> %s", old_dir, new_dir)
+            return True
+        except OSError as e:
+            logger.warning("Could not rename capture folder: %s", e)
+            return False
 
     def stop_all(self) -> None:
         """Stops all managed camera processes in parallel for faster shutdown."""

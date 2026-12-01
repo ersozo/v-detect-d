@@ -21,6 +21,14 @@ Make the script executable:
 chmod +x scripts/build_appimage.sh
 ```
 
+### Preparing Models (recommended)
+`data/` is not stored in git. To bundle ready-to-use (ONNX-exported) models so the
+target machine needs no internet access, run once inside the project's virtual
+environment:
+```bash
+python scripts/prepare_models.py        # yolo26n; add sizes e.g. "n s"
+```
+
 ### Running the Build
 Run the script from the **project root**:
 ```bash
@@ -28,7 +36,7 @@ Run the script from the **project root**:
 ```
 
 ### What the Script Does:
-1.  **Detects Virtual Environment**: Searches for `.venv` (standard for `uv`) or `.venv_linux`. If found, it skips installation to save time.
+1.  **Detects Virtual Environment**: Activates `.venv` if present (create it and `pip install -r requirements.txt` first).
 2.  **Builds with PyInstaller**: Generates a Linux executable bundle in `dist/VDetect`.
 3.  **Packages as AppImage**:
     - Downloads `linuxdeploy`.
@@ -43,6 +51,13 @@ Once the process is finished, you will find a file like `V-Detect-1.0.0-x86_64.A
 chmod +x V-Detect-1.0.0-x86_64.AppImage
 ./V-Detect-1.0.0-x86_64.AppImage
 ```
+
+### Start Automatically at Login (full screen)
+```bash
+./V-Detect-1.0.0-x86_64.AppImage --install-autostart   # undo: --remove-autostart
+```
+The autostart entry stores the AppImage's absolute path, so keep the file where it was
+when you ran the command (re-run it after moving the file).
 
 > [!TIP]
 > **Using uv?** The script automatically detects your `.venv` folder. Just make sure you are in the project root before running `./scripts/build_appimage.sh`.

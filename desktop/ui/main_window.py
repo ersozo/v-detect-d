@@ -258,7 +258,10 @@ class MainWindow(QMainWindow):
             card.double_clicked.connect(self.on_camera_double_clicked)
             self.grid_layout.addWidget(card, row, col)
             self.camera_cards[cam_id] = card
-            card.set_fault_visual(AppState.plc_mgr.get_fault(cam_id))  # keep badge after refresh
+            # Keep alarm colour / fault badge when the grid is rebuilt
+            # (full-screen toggle, edits)
+            card.set_alarm_visual(AppState.plc_mgr.get_alarm(cam_id))
+            card.set_fault_visual(AppState.plc_mgr.get_fault(cam_id))
             idx += 1
 
         # Sync PLC queues once all cards are potentially started

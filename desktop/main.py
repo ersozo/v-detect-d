@@ -76,7 +76,29 @@ if __name__ == "__main__":
     
     parser = argparse.ArgumentParser(description="V-Detect Control Panel")
     parser.add_argument("--fullscreen", action="store_true", help="Start in fullscreen mode")
+    parser.add_argument("--install-autostart", action="store_true",
+                        help="Start V-Detect full screen at login, then exit")
+    parser.add_argument("--remove-autostart", action="store_true",
+                        help="Remove the login autostart entry, then exit")
     args = parser.parse_args()
+
+    if args.install_autostart or args.remove_autostart:
+        from desktop import autostart
+        try:
+            if args.remove_autostart:
+                path = autostart.remove()
+                msg = f"Otomatik başlatma kaldırıldı: {path}" if path else "Otomatik başlatma kaydı yok."
+            else:
+                msg = f"Otomatik başlatma eklendi: {autostart.install()}"
+            code = 0
+        except Exception as e:
+            msg, code = f"Otomatik başlatma hatası: {e}", 1
+        print(msg)
+        if getattr(sys, "frozen", False) and sys.platform == "win32":
+            # Windowed exe has no console: show the result in a message box
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, msg, "V-Detect", 0x40 if code == 0 else 0x10)
+        sys.exit(code)
 
     import qasync
     from PySide6.QtWidgets import QApplication

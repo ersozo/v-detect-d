@@ -1,4 +1,3 @@
-import time
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel,
     QLineEdit, QPushButton, QCheckBox, QMessageBox, QGroupBox,
@@ -6,7 +5,11 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 from desktop.core.app_state import AppState
+from pydantic import ValidationError
+
+from backend.config import new_id
 from backend.models import PLCInstance
+from desktop.ui.forms.validation import format_validation_error
 
 class PLCFormDialog(QDialog):
     def __init__(self, parent=None, plc_id=None):
@@ -130,12 +133,16 @@ class PLCFormDialog(QDialog):
 
     def save(self):
         try:
-            new_id = self.plc_id or f"plc_{int(time.time())}"
+            plc_id = self.plc_id or new_id("plc")
+            if not self.name_input.text().strip():
+                raise ValueError("PLC adı boş olamaz.")
+            if not self.ip_input.text().strip():
+                raise ValueError("IP Adresi boş olamaz.")
             data = {
-                "id": new_id,
+                "id": plc_id,
                 "name": self.name_input.text(),
                 "enabled": self.enabled_check.isChecked(),
-                "ip": self.ip_input.text(),
+                "ip": self.ip_input.text().strip(),
                 "rack": int(self.rack_input.text() or 0),
                 "slot": int(self.slot_input.text() or 0),
                 "db_number": int(self.db_input.text() or 0),
@@ -157,18 +164,23 @@ class PLCFormDialog(QDialog):
             if "instances" not in AppState.plc_config:
                 AppState.plc_config["instances"] = {}
 
-            AppState.plc_config["instances"][new_id] = plc_obj.model_dump()
+            AppState.plc_config["instances"][plc_id] = plc_obj.model_dump()
 
             if not AppState.plc_config.get("default_plc_id"):
-                AppState.plc_config["default_plc_id"] = new_id
+                AppState.plc_config["default_plc_id"] = plc_id
 
             from backend.config import save_plc_config
             save_plc_config(AppState.plc_config)
             AppState.plc_mgr.set_config(AppState.plc_config)
 
             self.accept()
+        except ValidationError as e:
+            QMessageBox.warning(self, "Geçersiz Değer", format_validation_error(e))
         except ValueError as e:
-            QMessageBox.warning(self, "Hata", f"Geçersiz input: {e}")
+            msg = str(e)
+            if "invalid literal for int()" in msg:
+                msg = "Sayısal alanlara sadece tam sayı girin."
+            QMessageBox.warning(self, "Geçersiz Değer", msg)
         except Exception as e:
             QMessageBox.warning(self, "Hata", str(e))
 

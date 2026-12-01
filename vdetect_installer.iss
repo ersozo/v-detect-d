@@ -1,6 +1,10 @@
 ; Inno Setup Script for V-Detect
 #define MyAppName "V-Detect"
-#define MyAppVersion "1.0.0" ; This should be synced with VERSION from backend/version.py
+; Version is passed by scripts/build.py (/DMyAppVersion=<backend/version.py>).
+; The fallback below is only used when compiling the script by hand.
+#ifndef MyAppVersion
+  #define MyAppVersion "1.0.0"
+#endif
 #define MyAppPublisher "Özgür Ersöz"
 #define MyAppExeName "VDetect.exe"
 

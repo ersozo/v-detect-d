@@ -175,17 +175,26 @@ def load_plc_config() -> dict:
     if not os.path.exists(PLCS_DB_FILE) and not os.path.exists(PLCS_DB_FILE + ".bak"):
         return PLCConfig().model_dump()
 
+    from backend.models import PLCInstance
     data = _read_json_with_backup(PLCS_DB_FILE)
     if not isinstance(data, dict):
         return PLCConfig().model_dump()
-    try:
-        # Validate and apply defaults
-        return PLCConfig(**data).model_dump()
-    except Exception as e:
-        logger.error("Error validating plcs_db.json: %s", e)
-        if os.path.exists(PLCS_DB_FILE):
-            _preserve_copy(PLCS_DB_FILE, "invalid")
-        return PLCConfig().model_dump()
+
+    # Validate each PLC separately so one bad entry doesn't drop all PLCs
+    instances, invalid = {}, 0
+    for plc_id, inst in (data.get("instances") or {}).items():
+        try:
+            instances[plc_id] = PLCInstance(**inst).model_dump()
+        except Exception as e:
+            invalid += 1
+            logger.error("Skipping invalid PLC '%s': %s", plc_id, e)
+    if invalid and os.path.exists(PLCS_DB_FILE):
+        _preserve_copy(PLCS_DB_FILE, "invalid")
+
+    default_id = data.get("default_plc_id")
+    if default_id not in instances:
+        default_id = next(iter(instances), None)
+    return PLCConfig(instances=instances, default_plc_id=default_id).model_dump()
 
 
 def save_plc_config(config: dict) -> dict:

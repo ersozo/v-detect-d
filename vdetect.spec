@@ -57,14 +57,24 @@ project_root = os.getcwd()
 backend_dir = os.path.join(project_root, 'backend')
 desktop_dir = os.path.join(project_root, 'desktop')
 
+# Pre-exported models (data/ is git-ignored, so a fresh clone has none).
+# Run `python scripts/prepare_models.py` before building to bundle them;
+# otherwise the app downloads/exports models on first start.
+models_dir = os.path.join(project_root, 'data', 'models')
+model_datas = []
+if os.path.isdir(models_dir) and os.listdir(models_dir):
+    model_datas.append(('data/models', 'data/models'))
+else:
+    print("WARNING: data/models is empty -> no models bundled. "
+          "Run 'python scripts/prepare_models.py' first for offline installs.")
+
 a = Analysis(
     [os.path.join(desktop_dir, 'main.py')],
     pathex=[project_root, backend_dir, desktop_dir],
     binaries=binaries,
     datas=datas + [
         ('backend', 'backend'),
-        ('data/models', 'data/models'),
-    ],
+    ] + model_datas,
     hiddenimports=hiddenimports + [
         'qasync',
         'PySide6.QtOpenGLWidgets',
@@ -85,6 +95,14 @@ a = Analysis(
         'backend.models',
         'backend.translations',
         'backend.version',
+        'backend.alarm_rules',
+        'backend.snapshots',
+        # backend modules are also imported by their top-level names
+        # (backend/ is on sys.path), e.g. inside the camera subprocess
+        'desktop.autostart',
+        'alarm_rules', 'snapshots', 'camera_process', 'capture', 'detector',
+        'config', 'models', 'plc_client', 'plc_manager', 'process_manager',
+        'event_store', 'translations', 'version',
         'unittest',
         'torch',
         'torch.fx',

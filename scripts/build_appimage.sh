@@ -52,6 +52,12 @@ if ! command -v pyinstaller &> /dev/null; then
     pip install pyinstaller
 fi
 
+# Models are not in git (data/ is ignored); bundle them for offline targets
+if [ ! -d "data/models" ] || [ -z "$(ls -A data/models 2>/dev/null)" ]; then
+    echo "[!] data/models is empty: no models will be bundled."
+    echo "    Run 'python scripts/prepare_models.py' first for offline installs."
+fi
+
 # 4. Build with PyInstaller
 echo "[*] Cleaning old builds..."
 rm -rf build/ dist/
@@ -74,15 +80,25 @@ cp -r "$DIST_DIR"/* "$APPDIR/usr/bin/"
 
 # 6. Icons & Desktop File
 echo "[*] Handling icon and desktop file..."
+# ImageMagick 7 ships 'magick'; 6 (Ubuntu default) ships 'convert'
+if command -v magick &> /dev/null; then
+    IM="magick"
+elif command -v convert &> /dev/null; then
+    IM="convert"
+else
+    echo "[!] ImageMagick not found. Install it: sudo apt install -y imagemagick"
+    exit 1
+fi
+
 if [ -f "desktop/ui/assets/icon.ico" ]; then
     echo "    Converting .ico to .png..."
-    convert "desktop/ui/assets/icon.ico[0]" "$PROJECT_ROOT/vdetect.png"
+    $IM "desktop/ui/assets/icon.ico[0]" "$PROJECT_ROOT/vdetect.png"
 fi
 
 if [ ! -f "vdetect.png" ]; then
     echo "[!] Warning: vdetect.png not found and conversion failed."
     echo "    Creating a dummy icon (this is not recommended for production)."
-    convert -size 256x256 xc:blue "$PROJECT_ROOT/vdetect.png"
+    $IM -size 256x256 xc:blue "$PROJECT_ROOT/vdetect.png"
 fi
 
 # 7. Download LinuxDeploy

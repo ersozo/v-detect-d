@@ -1,42 +1,74 @@
-# build_vdetect.py
-import subprocess
+"""Build the Windows distribution: PyInstaller bundle + (optional) Inno Setup installer.
+
+Usage (from any directory, inside the project's virtual environment):
+
+    python scripts/build.py
+"""
+
 import os
+import re
+import shutil
+import subprocess
 import sys
 
-def main():
-    # Move to project root (parent of 'scripts')
-    os.chdir(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    
-    print(f"Working directory: {os.getcwd()}")
-    print("Building V-Detect with PyInstaller...")
-    # Clean old builds
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+ISCC_CANDIDATES = [
+    shutil.which("iscc"),
+    r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+    r"C:\Program Files\Inno Setup 6\ISCC.exe",
+]
+
+
+def read_version() -> str:
+    with open(os.path.join(ROOT, "backend", "version.py"), encoding="utf-8") as f:
+        m = re.search(r'VERSION\s*=\s*"([^"]+)"', f.read())
+    return m.group(1) if m else "0.0.0"
+
+
+def main() -> int:
+    os.chdir(ROOT)
+    version = read_version()
+    print(f"Working directory: {ROOT}")
+    print(f"Building V-Detect v{version} with PyInstaller...")
+
     if os.path.exists("dist"):
-        import shutil
         print("Cleaning old 'dist' folder...")
         shutil.rmtree("dist")
-    
-    # Detect PyInstaller location
-    pyinstaller_cmd = "pyinstaller"
-    # Check if we are in a venv or if one exists locally
-    venv_pyinstaller = os.path.join(".venv", "Scripts", "pyinstaller.exe")
-    if os.path.exists(venv_pyinstaller):
-        pyinstaller_cmd = venv_pyinstaller
-    
-    # Run PyInstaller
-    cmd = [pyinstaller_cmd, "--noconfirm", "vdetect.spec"]
-    try:
-        print(f"Executing: {' '.join(cmd)}")
-        subprocess.check_call(cmd)
-        print("\nPyInstaller build finished successfully!")
-        print("Output is located in 'dist/VDetect/'")
-    except Exception as e:
-        print(f"\nError building with PyInstaller: {e}")
-        return
 
-    print("\nNext steps:")
-    print("1. Ensure 'Inno Setup' is installed.")
-    print("2. Open 'vdetect_installer.iss' in Inno Setup and compile it.")
-    print("3. Your installer will be in the 'Output/' folder as 'VDetect_Setup.exe'")
+    # Use the PyInstaller of the interpreter running this script (works for
+    # any virtual environment location / OS).
+    cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", "vdetect.spec"]
+    print("Executing:", " ".join(cmd))
+    try:
+        subprocess.check_call(cmd)
+    except (subprocess.CalledProcessError, OSError) as e:
+        print(f"\nError building with PyInstaller: {e}")
+        print("Is PyInstaller installed in this environment? (pip install -r requirements.txt)")
+        return 1
+    print("\nPyInstaller build finished: dist/VDetect/")
+
+    if sys.platform != "win32":
+        return 0
+
+    iscc = next((p for p in ISCC_CANDIDATES if p and os.path.exists(p)), None)
+    iscc_cmd = ["ISCC.exe", f"/DMyAppVersion={version}", "vdetect_installer.iss"]
+    if not iscc:
+        print("\nInno Setup (ISCC.exe) not found; installer not built.")
+        print("Install Inno Setup 6, then run:")
+        print("  " + " ".join(f'"{a}"' if " " in a else a for a in iscc_cmd))
+        return 0
+
+    iscc_cmd[0] = iscc
+    print("\nBuilding installer:", " ".join(iscc_cmd))
+    try:
+        subprocess.check_call(iscc_cmd)
+    except (subprocess.CalledProcessError, OSError) as e:
+        print(f"Error building installer: {e}")
+        return 1
+    print("Installer created in 'Output/' (VDetect_Setup.exe)")
+    return 0
+
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

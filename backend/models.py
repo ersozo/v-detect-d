@@ -83,7 +83,7 @@ class CameraConfig(BaseModel):
     detect_classes: list[int] = [0]
     custom_model: Optional[str] = None
     frame_skip: int = 0
-    confidence: float = 0.5
+    confidence: float = Field(default=0.5, ge=0.0, le=1.0)
     blur_faces: bool = False
     enabled: bool = True
     crop_enabled: bool = False
@@ -164,13 +164,13 @@ class PLCInstance(BaseModel):
     name: str
     enabled: bool = False
     ip: str = "192.168.0.1"
-    rack: int = 0
-    slot: int = 1
-    db_number: int = 20
-    lifebit_byte: int = 0
-    lifebit_bit: int = 0
-    detection_byte: int = 0
-    detection_bit: int = 1
+    rack: int = Field(default=0, ge=0, le=7)
+    slot: int = Field(default=1, ge=0, le=31)
+    db_number: int = Field(default=20, ge=1, le=65535)
+    lifebit_byte: int = Field(default=0, ge=0)
+    lifebit_bit: int = Field(default=0, ge=0, le=7)
+    detection_byte: int = Field(default=0, ge=0)
+    detection_bit: int = Field(default=1, ge=0, le=7)
     # Aggregate "camera fault" bit: 1 if any camera mapped to this PLC is
     # faulted (no images, model not loaded, trigger unreadable). None = unused.
     fault_byte: Optional[int] = Field(default=None, ge=0)

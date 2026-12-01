@@ -22,6 +22,7 @@ class RoiCanvasWidget(QWidget):
         self.active_points = []
         self.is_closed = False
         self.hover_point = None
+        self.placeholder = "Görüntü bekleniyor..."
 
         self.setMouseTracking(True)
 
@@ -120,6 +121,8 @@ class RoiCanvasWidget(QWidget):
         painter.fillRect(self.rect(), Qt.black)
 
         if not self.image:
+            painter.setPen(Qt.white)
+            painter.drawText(self.rect(), Qt.AlignCenter, self.placeholder)
             return
 
         scaled_img = self.image.scaled(self.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
@@ -339,6 +342,9 @@ class RoiEditorDialog(QDialog):
             try:
                 if buf:
                     self.canvas.set_image(buf)
+                else:
+                    self.canvas.placeholder = "Görüntü alınamadı.\nKamera durdurulmuş ya da bağlantı kopmuş olabilir."
+                    self.canvas.update()
             except RuntimeError:
                 pass  # dialog was closed before the frame arrived
 

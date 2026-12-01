@@ -98,8 +98,8 @@ class CameraCard(QWidget):
         self.config_data = config_data
 
 
-        self.layout = QVBoxLayout(self)
-        self.layout.setContentsMargins(5, 5, 5, 5)
+        self.main_layout = QVBoxLayout(self)
+        self.main_layout.setContentsMargins(5, 5, 5, 5)
 
         self.setAttribute(Qt.WA_StyledBackground, True)
         self.setStyleSheet("CameraCard { background-color: #111827; border: 1px solid #374151; border-radius: 6px; }")
@@ -145,12 +145,12 @@ class CameraCard(QWidget):
         self.header_layout.addWidget(self.record_btn)
         self.header_layout.addWidget(self.edit_btn)
         self.header_layout.addWidget(self.delete_btn)
-        self.layout.addLayout(self.header_layout)
+        self.main_layout.addLayout(self.header_layout)
 
         # Video Render
         self.video_widget = OpenGLVideoWidget()
         self.video_widget.setMinimumSize(320, 240)
-        self.layout.addWidget(self.video_widget, stretch=1)
+        self.main_layout.addWidget(self.video_widget, stretch=1)
 
         # Start/Stop the queue worker based on state
         self.worker = None

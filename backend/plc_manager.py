@@ -185,6 +185,10 @@ class PLCManager:
         """callback(camera_id, faulted: bool, reason: str|None) on fault changes."""
         self._fault_callback = callback
 
+    def get_alarm(self, camera_id: str) -> bool:
+        """Current (reported) alarm state of a camera."""
+        return bool(self._alert_state.get(camera_id))
+
     def get_fault(self, camera_id: str) -> str | None:
         """Current fault reason of a camera, or None."""
         return self._fault_reason.get(camera_id) if self._fault_state.get(camera_id) else None

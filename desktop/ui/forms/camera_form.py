@@ -1,4 +1,3 @@
-import time
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel,
     QLineEdit, QPushButton, QComboBox, QCheckBox, QMessageBox, QGroupBox, QSpinBox,
@@ -7,7 +6,28 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from desktop.core.app_state import AppState
+from backend.config import new_id
 from backend.models import CameraConfig
+from backend.process_manager import capture_folder_name
+from desktop.ui.forms.validation import format_validation_error
+
+
+def parse_class_ids(text: str, allow_empty: bool = False) -> list[int]:
+    """'0, 2,7' -> [0, 2, 7]; raises ValueError on invalid or (unless allowed) empty input."""
+    ids, bad = [], []
+    for tok in text.replace(";", ",").split(","):
+        tok = tok.strip()
+        if not tok:
+            continue
+        if tok.isdigit():
+            ids.append(int(tok))
+        else:
+            bad.append(tok)
+    if bad:
+        raise ValueError(f"Sınıf ID geçersiz: {', '.join(bad)} (örnek: 0,2,7)")
+    if not ids and not allow_empty:
+        raise ValueError("En az bir sınıf ID girilmeli (örnek: 0). Boş bırakılırsa hiçbir şey tespit edilmez.")
+    return sorted(set(ids))
 
 class CameraFormDialog(QDialog):
     def __init__(self, parent=None, camera_id=None):
@@ -71,7 +91,8 @@ class CameraFormDialog(QDialog):
         self.frame_skip_input = QSpinBox()
         self.frame_skip_input.setRange(0, 100)
         self.confidence_input = QDoubleSpinBox()
-        self.confidence_input.setRange(0.01, 1.0)
+        # The detector ignores values below 0.10, so don't offer them
+        self.confidence_input.setRange(0.10, 1.0)
         self.confidence_input.setSingleStep(0.05)
 
         ai_layout.addWidget(QLabel("YOLO Model:"), 0, 0)
@@ -247,20 +268,38 @@ class CameraFormDialog(QDialog):
 
     def save(self):
         try:
-            req_id = self.camera_id or f"cam_{int(time.time()*1000)}"
-            def parse_classes(text):
-                return [int(x.strip()) for x in text.split(",") if x.strip().isdigit()]
+            req_id = self.camera_id or new_id("cam")
+            name = self.name_input.text().strip()
+            ip = self.ip_input.text().strip()
 
-            if not self.ip_input.text().strip(): raise ValueError("IP Adresi boş olamaz.")
-            if not self.password_input.text().strip(): raise ValueError("Kamera parolası boş olamaz.")
+            if not name:
+                raise ValueError("Kamera adı boş olamaz.")
+            folder = capture_folder_name(name)
+            for cid, other in AppState.cameras.items():
+                if cid != req_id and capture_folder_name(other.get("name", "")).lower() == folder.lower():
+                    raise ValueError(
+                        f"'{other.get('name')}' adında bir kamera zaten var. Kayıtların aynı "
+                        "klasöre karışmaması için farklı bir ad verin."
+                    )
+            if not ip:
+                raise ValueError("IP Adresi boş olamaz.")
+            if any(c in ip for c in " @/:?#\\"):
+                raise ValueError("IP Adresi geçersiz: sadece IP veya host adı girin "
+                                 "(port ve yol için ayrı alanları kullanın).")
+            if not self.password_input.text().strip():
+                raise ValueError("Kamera parolası boş olamaz.")
+
+            ar = self.existing_data.get("alarm_rules") or {}
+            rules_on = bool(ar.get("enabled") and ar.get("rules"))
+            detect_classes = parse_class_ids(self.detect_classes_input.text(), allow_empty=rules_on)
 
             # Start from the existing record so fields not edited in this form
             # (e.g. data_collection) are preserved instead of reset to defaults.
             cam_data = {k: v for k, v in self.existing_data.items() if k != "url"}
             cam_data.update({
                 "id": req_id,
-                "name": self.name_input.text(),
-                "ip": self.ip_input.text(),
+                "name": name,
+                "ip": ip,
                 "port": self.port_input.value(),
                 "username": self.username_input.text(),
                 "password": self.password_input.text(),
@@ -276,7 +315,7 @@ class CameraFormDialog(QDialog):
                 "crop_w": self.crop_w_input.value(),
                 "crop_h": self.crop_h_input.value(),
                 "alarm_color": self.current_alarm_color,
-                "detect_classes": parse_classes(self.detect_classes_input.text()),
+                "detect_classes": detect_classes,
                 "custom_model": self.custom_model_input.text() or None,
                 "plc_outputs": [],
                 "roi": self.existing_data.get("roi", None),
@@ -308,11 +347,19 @@ class CameraFormDialog(QDialog):
             save_cameras(AppState.cameras)
             AppState.plc_mgr.set_cameras(AppState.cameras)
 
-            if self.is_adding:
+            old = self.existing_data
+            renamed = (not self.is_adding and
+                       capture_folder_name(old.get("name", "")) != capture_folder_name(name))
+            if renamed:
+                # Stop first so no file in the capture folder is open, then
+                # move the folder so existing captures follow the new name.
+                AppState.process_mgr.stop_camera(req_id)
+                AppState.process_mgr.rename_capture_dir(old.get("name", ""), name)
+
+            if self.is_adding or renamed:
                 if cam_data["enabled"]:
                     AppState.process_mgr.start_camera(cam_data)
             else:
-                old = self.existing_data
                 was_enabled = old.get("enabled", True)
                 is_enabled = cam_data["enabled"]
 
@@ -338,7 +385,7 @@ class CameraFormDialog(QDialog):
             AppState.plc_mgr.set_event_queues(AppState.process_mgr.event_queues)
             self.accept()
         except Exception as e:
-            QMessageBox.warning(self, "Validation Error", str(e))
+            QMessageBox.warning(self, "Geçersiz Değer", format_validation_error(e))
 
     def update_roi_btn_text(self):
         d = self.existing_data

@@ -2,114 +2,192 @@
 
 ## Overview
 
-V-Detect is a native desktop application designed for real-time object detection, industrial monitoring, and AI dataset collection.
-It captures RTSP camera feeds, runs YOLO26 inference (via OpenVINO), enforces complex polygon security zones, communicates with Siemens S7 PLCs via many-to-many logic, and provides a raw data harvesting pipeline for custom model training.
+V-Detect is a native desktop application for real-time object detection, industrial monitoring and AI dataset collection.
+It captures RTSP camera feeds, runs YOLO26 inference (via OpenVINO), counts detections per polygon zone and class, evaluates
+configurable **alarm rules** (e.g. "fewer than 4 screws in zone *Body*" for missing-part inspection), monitors camera health,
+and drives Siemens S7 PLCs with many-to-many output mapping. A raw data harvesting pipeline supports custom model training.
 
 ---
 
 ## Design Principles
 
-| #   | Principle                             | Implementation                                                                     |
-| --- | ------------------------------------- | ---------------------------------------------------------------------------------- |
-| 1   | **Streaming ≠ Detection ≠ PLC**       | Three independent layers with no cross-coupling                                    |
-| 2   | **Each camera = separate OS process** | `multiprocessing.Process` per camera for CPU isolation (no GIL)                    |
-| 3   | **Backlog-free**                      | Leaky queues (`maxsize=1`) — always latest frame, never stale                      |
-| 4   | **Many-to-Many PLC**                  | Multi-PLC driving logic where each camera explicitly defines multiple bit outputs  |
-| 5   | **Native Desktop UI**                 | PySide6 (Qt) for high-performance rendering and localized control                  |
-| 6   | **Per-Camera Visual Alerts**          | Configurable alarm flash colors (Green/Red) in the dashboard grid                  |
-| 7   | **AI-Aware Data Collection**          | Dedicated pipeline for raw captures; auto-pauses AI to maximize FPS                |
-| 8   | **Privacy-First Cropping**            | Crop applied *after* AI inference — detection on full frame, UI view is cropped    |
-| 9   | **Production Data Isolation**         | Uses OS-standard paths (%APPDATA% / ~/.local) for portable, secure installation    |
-| 10  | **Bundled Optimized Inference**       | Pre-packages OpenVINO assets via PyInstaller to eliminate first-run conversion lag |
+| #   | Principle                             | Implementation                                                                                       |
+| --- | ------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| 1   | **Streaming ≠ Detection ≠ PLC**       | Camera processes only capture/detect/count; alarm logic and PLC I/O live in the main process         |
+| 2   | **Each camera = separate OS process** | `multiprocessing.Process` per camera for CPU isolation (no GIL)                                      |
+| 3   | **Backlog-free**                      | Reader thread keeps only the newest frame; leaky queues (`maxsize=1`) for frames and events          |
+| 4   | **Many-to-Many PLC**                  | Each camera (and each rule) defines its own PLC bit outputs; one PLC serves many cameras             |
+| 5   | **Rules in the main process**         | Rule changes apply instantly without restarting cameras; PLC trigger bits are read where rules run   |
+| 6   | **Fail safe, never latch**            | Stale/stopped cameras, paused AI or unreadable triggers never raise or hold an alarm; faults are reported separately |
+| 7   | **Don't touch foreign PLC bits**      | PLC bytes are read-modify-written; only V-Detect's own bits change                                   |
+| 8   | **Crash-safe configuration**          | Atomic JSON writes with `.bak` backup; invalid entries are skipped, never wipe the whole file        |
+| 9   | **Native Desktop UI**                 | PySide6 (Qt), Turkish UI, per-camera alarm colours and fault badges                                  |
+| 10  | **AI-Aware Data Collection**          | Raw capture pipeline; AI paused while recording                                                      |
+| 11  | **Privacy-First Cropping**            | Crop applied *after* inference — detection on full frame, UI view and snapshots are cropped          |
+| 12  | **Production Data Isolation**         | OS-standard data paths (%APPDATA% / ~/.local/share)                                                  |
+| 13  | **Bundled Optimized Inference**       | Pre-exported OpenVINO/ONNX models can be bundled (`scripts/prepare_models.py`)                       |
 
 ---
 
 ## System Diagram
 
 ```
-                    ┌────────────────────────────┐
-                    │      PySide6 Desktop       │
-                    │   (MainWindow & Widgets)   │
-                    └─────────────▲──────────────┘
-                                  │ Direct Frame Rendering
-                                  │ (mp.Queue -> QImage)
-                    ┌─────────────┴──────────────┐
-                    │        App State           │
-                    │  - Global Config           │
-                    │  - Process Lifecycle       │
-                    │  - Event Store (SQLite)    │
-                    │  - Multi-PLC Pool          │
-                    └───────▲─────────────▲──────┘
-                            │             │
-              control queue │             │ event queue
-              (commands)    │             │ (detections)
-                            │             │
-        ┌───────────────────┘             └──────────────────┐
-        │                                                    │
- ┌──────┴──────────────┐                              ┌──────┴──────────────┐
- │   CameraProcess 1   │                              │   CameraProcess N   │
- │  ┌─ RTSP Capture    │                              │  ┌─ RTSP Capture    │
- │  ├─ AI Detection    │                              │  ├─ AI Detection    │
- │  ├─ Frame Annotator │                              │  ├─ Frame Annotator │
- │  └─ Data Collector  ├────────┐             ┌───────┤  └─ Data Collector  │
- └──────▲──────────────┘        │             │       └──────▲──────────────┘
-        │                       ▼             ▼              │
-        │                ┌───────────────────────────┐       │
-        │                │     data/captures/        │       │
-        │                │   (snapshots & training)  │       │
-        │                └───────────────────────────┘       │
-        │                                                    │
-        └──────────────────► PLC Manager ◄───────────────────┘
-                                  │
-                        ┌─────────┴───────┐
-                        │  Multi-PLC Pool │
-                ┌───────┴─────────┬───────┴─────────┐
-                │                 │                 │
-         ┌──────▼────────┐ ┌──────▼────────┐ ┌──────▼────────┐
-         │  PLC (Line A) │ │  PLC (Line B) │ │  PLC (Main)   │
-         └───────────────┘ └───────────────┘ └───────────────┘
+                    ┌──────────────────────────────────┐
+                    │         PySide6 Desktop          │
+                    │  MainWindow · CameraCards · Forms│
+                    └──────▲───────────────────▲───────┘
+            frame_queue    │                   │ alert / fault callbacks
+            (JPEG, leaky)  │                   │
+                    ┌──────┴───────────────────┴───────┐
+                    │        AppState (lazy init)      │
+                    │  ProcessManager · PLCManager     │
+                    │  EventStore (SQLite) · configs   │
+                    │  ┌────────────────────────────┐  │
+                    │  │ PLCManager                 │  │
+                    │  │  · legacy detection alarm  │  │
+                    │  │  · RuleEngine per camera   │  │
+                    │  │  · camera fault monitor    │  │
+                    │  │  · PLC read/write (10 Hz)  │  │
+                    │  └────────────────────────────┘  │
+                    └───▲──────────────▲───────────┬───┘
+          control queue │  event queue │ (counts)  │ snap7
+          (commands)    │  (leaky)     │           │
+        ┌───────────────┴──┐     ┌─────┴────────┐  │
+        │ CameraProcess 1  │ ... │ CameraProcess N │ │
+        │ ├ RTSP reader    │     │                 │ │
+        │ │  thread        │     │                 │ │
+        │ ├ YOLO detect    │     │                 │ │
+        │ ├ zone×class     │     │                 │ │
+        │ │  counting      │     │                 │ │
+        │ ├ annotate/crop  │     │                 │ │
+        │ └ snapshots &    │     │                 │ │
+        │   data collection│     │                 │ │
+        └────────┬─────────┘     └──────┬──────────┘ │
+                 ▼                      ▼            ▼
+        ┌─────────────────────────────────┐   ┌─────────────────────────┐
+        │ captures/<camera name>/         │   │ PLC A   PLC B   PLC ... │
+        │   detections/ · training/       │   │ (Siemens S7, many↔many) │
+        └─────────────────────────────────┘   └─────────────────────────┘
 ```
 
 ---
 
 ## Data Flow
 
-### Frame Pipeline (per camera)
+### Frame pipeline (per camera process)
 
 ```
-RTSP Camera
+RTSP camera
+  │  cv2.VideoCapture (FFmpeg, TCP) — read continuously by a background thread
+  ▼
+RTSPCapture.read()          newest frame not returned before (waits ≤ 5 s,
+  │                         None → reconnect). Slow loop = latest frame only;
+  │                         fast loop = every frame once (real-time recordings)
+  ├─► Data collection active? → save raw frame / video, AI paused
+  ▼
+Detector.detect()           YOLO (TensorRT → OpenVINO/ONNX → PyTorch fallback)
+  │                         on the bounding box of all zones (or ROI / full frame)
+  ▼
+Zone assignment             a detection counts in EVERY zone containing its centre
   │
-  ▼  cv2.VideoCapture (TCP transport, buffer=1)
-RTSPCapture.read()
-  │
-  ├─► Is "Data Collection" Active?
-  │   ├── YES: [Save raw frame/video] -> [Skip AI Detection (Save CPU)]
-  │   └── NO:  [Run AI Detection]
-  │
-  ▼  AI inference (OpenVINO Optimized)
-Detector.detect(frame, zones, confidence)
-  │  returns: [{ x1, y1, x2, y2, confidence, zone_id, label }, ...]
-  │
-  ▼  Annotate: Draw boxes + Zone Polygons + Localized Labels
-Annotate → Raw Frame Bytes
-  │
-  ├─► **Privacy Crop**: Applied here (if enabled) before JPEG encoding
-  │
-  ├──► frame_queue (leaky) → CameraWorker (QThread) → QImage → OpenGLVideoWidget
-  │
-  └──► event_queue (leaky) → PLC Manager → S7 Write & DB Log
+  ├─► annotate (boxes, zones, labels) → privacy crop → JPEG → frame_queue
+  ├─► event → event_queue   {is_detected, all_counts, zone_counts, names,
+  │                          evaluated, model_ok, timestamp}
+  └─► snapshot (≤ 1/s)      legacy mode: while detecting
+                            rule mode:   while the main process reports a rule alarm
 ```
 
-### Data Collection Modes
-1. **Frames Mode**: Saves individual raw `.jpg` files at a configurable interval (shutter logic).
-2. **Video Mode**: Records a continuous high-quality `.avi` (MJPG codec) stream.
-*Both modes automatically pause AI inference to ensure the storage task receives maximum hardware priority.*
+### Alarm decision (main process, `PLCManager`, 10 Hz)
 
-### IPC Strategy
-V-Detect uses **Multiprocessing Queues** for inter-process communication:
-- **Frame Queue**: A "leaky" queue that holds exactly 1 frame. If a new frame arrives before the UI consumes the last one, the old one is discarded. This ensures zero latency.
-- **Control Queue**: Allows the UI to send commands (Set ROI, Update Sensitivity) to the camera processes while they are running.
-- **Event Queue**: Transfers detection data (class, any_detected, timestamp) to the main process for PLC triggering and database logging.
+```
+event_queues ──► per camera:
+   ├─ no alarm rules → legacy: any detection in zones/ROI = alarm (0.8 s off-delay)
+   └─ alarm rules    → RuleEngine:
+         gate open?  (always | anchor object in zone | PLC trigger bit = 1)
+         rules       count(zone, class) <op> N   combined with AND / OR
+         hold time   condition must persist hold_ms (default 1 s) to set/clear
+   ├─ fault monitor  → no images / model not loaded / trigger unreadable (3 s hold)
+   ├─ on change      → UI callback, EventStore row, "set_alarm" to camera (snapshots)
+   └─ PLC I/O        → read trigger bits, write lifebit / alarm / fault / rule bits
+```
+
+### IPC
+
+| Queue            | Direction      | Content                                                                               |
+| ---------------- | -------------- | ------------------------------------------------------------------------------------- |
+| `frame_queue`    | camera → UI    | Annotated JPEG bytes (leaky, latest only)                                             |
+| `event_queue`    | camera → main  | Detection state and per-zone/per-class counts (leaky, latest only)                    |
+| `control_queue`  | main → camera  | `update_config`, `set_zones`, `set_roi`, `clear_*`, `update_quality`, `update_data_collection`, `set_alarm`, `get_frame` |
+| `response_queue` | camera → main  | `(request_id, jpeg)` replies to `get_frame`; never blocks the camera, stale replies are discarded |
+
+The UI's `CameraWorker` looks its frame queue up again whenever it changes, so the feed recovers automatically when a camera
+process is restarted (health check every 10 s, settings changes).
+
+---
+
+## Alarm Rules
+
+Configured per camera in **Kamera Ayarları → Alarm Kuralı Ayarla** (`camera["alarm_rules"]`, validated by `AlarmRuleSet`):
+
+| Setting        | Values                                                                                     |
+| -------------- | ------------------------------------------------------------------------------------------ |
+| Rule           | zone (or all zones) × class ID × operator (`<` `<=` `==` `!=` `>=` `>`) × count             |
+| Combination    | AND (all rules met) / OR (any rule met)                                                    |
+| Hold time      | condition must hold continuously for `hold_ms` to raise and to clear the alarm (default 1000) |
+| Gate           | *always* · *anchor*: a reference object (class, min count) is visible in a zone (0.5 s tolerance) · *plc*: level-triggered PLC bit |
+| Outputs        | camera alarm bit (`plc_outputs`) and optional bit per rule                                 |
+
+Safety behaviour: a rule referring to a deleted zone never fires; no evaluation while the camera is stale, the AI is paused
+for data collection, the model failed to load, or the PLC trigger is unknown. Rule and anchor classes are added to the
+detector's class list automatically. Zones carry stable ids (`z_xxxxxxxx`) so renaming a zone does not break rules.
+
+## Camera Fault Monitoring
+
+A running camera is **faulted** when, for at least 3 s: no event for 5 s (or none within 60 s of start-up), the model is not
+loaded, or its PLC trigger bit cannot be read. Cameras stopped on purpose and data collection are not faults.
+Faults are shown as a badge on the camera card, logged as events and written to PLC bits (see below).
+
+## PLC Communication (`plc_manager.py`, `plc_client.py`)
+
+Per PLC instance, every cycle (10 Hz):
+
+| Bit                       | Configured in       | Meaning                                                              |
+| ------------------------- | ------------------- | -------------------------------------------------------------------- |
+| Lifebit                   | PLC form            | toggles every cycle (main process alive)                             |
+| Detection (aggregate)     | PLC form            | any camera mapped to this PLC is alarming                            |
+| Camera fault (aggregate)  | PLC form (optional) | any camera mapped to this PLC is faulted                             |
+| Camera alarm bit          | Camera form         | this camera's alarm                                                  |
+| Camera fault bit          | Camera form         | this camera's fault                                                  |
+| Rule bit                  | Alarm rule dialog   | this rule is met                                                     |
+| Trigger (read)            | Alarm rule dialog   | rule gate in *plc* mode                                              |
+
+* Writes are grouped per (DB, byte) and **read-modify-written**; bits not owned by V-Detect are preserved.
+* If two mappings target the same bit, `True` wins (an alarm is never masked).
+* Outputs that disappear (camera deleted, mapping removed) are written `False` once.
+* Changing a PLC's IP/rack/slot or disabling it drops the old connection immediately; reconnects are retried every 30 s.
+* A camera is "mapped" to a PLC if it has a camera output, a rule output or its trigger on that PLC.
+
+## Event Log (`event_store.py`, `events.db`)
+
+One row per **state change** (alarm or fault on/off), not per frame. Columns are class-neutral:
+`camera_id`, `is_detected` (became active 1 / cleared 0), `obj_count`, `timestamp`, `label` (e.g. `Gövde: Vida < 4 (görülen 2)`),
+`kind` (`detection` / `rule` / `fault`). Rows older than 90 days are deleted at start-up. Older databases are migrated
+automatically (legacy `person_*` columns renamed, new columns added).
+
+Double-clicking an alarm in the sidebar opens the snapshot closest to the event time (±5 s) in
+`captures/<camera>/detections/<YY.MM.DD>/<unix-seconds>.jpg`.
+
+## Configuration Persistence (`config.py`)
+
+`cameras_db.json` and `plcs_db.json` are written atomically (temp file + `fsync` + replace) and the previous version is kept
+as `*.bak`. On load, an unreadable file is recovered from the backup; invalid cameras/PLCs are skipped individually and the
+original file is preserved as `*.invalid-<timestamp>` for manual recovery.
+
+## Model Loading (`detector.py`)
+
+Order: TensorRT engine (CUDA) → OpenVINO (Windows/dev) or ONNX (frozen Linux) → PyTorch. Exports run once per model under a
+cross-process lock file; a completion marker (`.export_complete`) lets interrupted exports be detected and redone. Frozen
+builds never export inside the read-only bundle.
 
 ---
 
@@ -117,128 +195,123 @@ V-Detect uses **Multiprocessing Queues** for inter-process communication:
 
 ```
 desktop/
-├── main.py               Entry point. Initializes qasync event loop and MainWindow.
+├── main.py                 Entry point (qasync loop). Light at import time: camera subprocesses
+│                           (spawn) re-import it. Flags: --fullscreen, --install/--remove-autostart
+├── autostart.py            Login autostart: Windows Startup shortcut / XDG autostart entry
 ├── core/
-│   └── app_state.py      Global shared state (ProcessManager, PLCManager, Config).
+│   └── app_state.py        Global state, created lazily by AppState.init()
 └── ui/
-    ├── main_window.py    Dashboard UI: Camera grid, Full-screen toggle, Snapshots.
-    ├── camera_widget.py  Camera rendering logic (OpenGL) and interactive controls.
+    ├── main_window.py      Dashboard: camera grid, full-screen toggle, event sidebar
+    ├── camera_widget.py    CameraCard + CameraWorker (frame decoding thread), alarm/fault visuals
     └── forms/
-        ├── camera_form.py          Camera hardware & AI settings.
-        ├── plc_form.py             Multi-PLC Manager & Mapping editor.
-        ├── roi_form.py             Interactive polygon zone editor.
-        ├── crop_form.py            Visual crop selection (Privacy).
-        └── data_collection_form.py Training data recording settings.
+        ├── camera_form.py          Connection, AI, image and PLC output settings (+ validation)
+        ├── alarm_rule_form.py      Alarm rule editor with live counts
+        ├── plc_form.py             PLC manager & instance editor
+        ├── roi_form.py             Polygon zone editor
+        ├── crop_form.py            Visual privacy-crop selection
+        ├── data_collection_form.py Training-data recording settings
+        └── validation.py           Pydantic errors → Turkish messages
 
 backend/
-├── camera_process.py     The "engine" loop. Handles AI, capture, and data collection.
-├── detector.py           AI logic — YOLO inference and ROI polygon filtering.
-├── plc_manager.py        Orchestrates many-to-many PLC event routing.
-├── plc_client.py         Snap7 client implementation with Lifebit/IO support.
-├── process_manager.py    Handles OS-level lifecycle and IPC command routing.
-├── event_store.py        SQLite interface for detection history and auditing.
-├── capture.py            RTSP connection stability and frame acquisition.
-└── config.py             JSON-based configuration persistence.
+├── camera_process.py       Per-camera process: capture, detect, zone×class counting, annotate, publish
+├── capture.py              RTSPCapture with background reader thread and reconnect
+├── detector.py             YOLO loading/export (lock + marker) and inference
+├── alarm_rules.py          RuleEngine (operators, AND/OR, hold time, gates)
+├── plc_manager.py          Alarm decisions, fault monitoring, multi-PLC I/O loop
+├── plc_client.py           snap7 helpers: connect, read bits, read-modify-write outputs
+├── process_manager.py      Camera process lifecycle, IPC, capture folders, health check
+├── event_store.py          SQLite audit trail (state changes, retention, migrations)
+├── snapshots.py            Find the snapshot nearest to an event time
+├── config.py               Paths and crash-safe JSON persistence
+├── models.py               Pydantic models (cameras, zones, rules, PLCs)
+├── translations.py         COCO class names → Turkish
+└── version.py
 
-data/                     Storage during development (Local directory).
-│                         On production installation, this is replaced by:
-│                         Windows: %APPDATA%\VDetect
-│                         Linux: ~/.local/share/v-detect
-├── cameras_db.json       Camera definitions and Data Collection configs.
-├── plcs_db.json          Multi-PLC database instances.
-├── events.db             SQLite detection log.
-└── captures/             📁 organized by camera name ({name})
-    ├── snapshots/        Detection-triggered images.
-    └── training/         Raw data collected for custom models (JPG/AVI).
+scripts/
+├── build.py                Windows: PyInstaller bundle + Inno Setup installer (version passed in)
+├── build_appimage.sh       Linux: AppImage via linuxdeploy
+├── prepare_models.py       Download & pre-export models into data/models before packaging
+├── setup_startup.py        Dev wrapper for desktop/autostart.py
+└── vdetect.desktop         Desktop entry used inside the AppImage
+
+tests/                      pytest suite (no hardware: fake snap7, stub capture/detector, offscreen Qt)
+
+data/                       Development data (git-ignored). Installed builds use:
+│                           Windows: %APPDATA%\VDetect   Linux: ~/.local/share/v-detect
+├── cameras_db.json (+ .bak) Camera definitions, zones, alarm rules, PLC outputs
+├── plcs_db.json    (+ .bak) PLC instances
+├── events.db               Alarm / fault audit trail
+├── models/                 YOLO weights and exports
+└── captures/<camera name>/
+    ├── detections/<YY.MM.DD>/   Alarm snapshots
+    └── training/session_*/      Raw data collection (JPG / AVI)
 ```
 
----
-
-## Components
-
-### 1. Unified Camera Engine (`camera_process.py`)
-A heavy-duty asynchronous loop that manages per-camera hardware resources. It supports **hot-reloading** of configurations (sensitivity, ROI, zones) without process restarts via the IPC `control_queue`.
-
-### 2. Many-to-Many PLC Orchestrator (`plc_manager.py`)
-A centralized pool that manages multiple industrial connections simultaneously using a decentralized mapping strategy.
-- **Camera-Owned Outputs**: Each camera configuration defines its own list of PLC targets (IP, DB, Byte, Bit). This replaces legacy centralized PLC-side mapping.
-- **Many-to-Many Routing**: One camera can trigger multiple PLCs; one PLC can receive signals from multiple cameras.
-- **Fault Tolerance**: Monitors "Lifebit" status for every configured PLC independently.
-- **Independent Clients**: A failure in one PLC connection does not block others.
-
-### 3. Data Collection System
-A dedicated subsystem for harvesting AI training data.
-- **Raw Capture**: Captures un-annotated frames directly from the stream.
-- **Automatic Optimization**: Detection is paused during recording to ensure smooth capture and low CPU thermals.
-
-### 4. Desktop Dashboard (`main_window.py`)
-A native PySide6 interface localized in Turkish.
-- **Full-Screen Focus**: Double-click any feed to zoom; double-click to return.
-- **Stretched Rendering**: Uses high-performance rendering to eliminate black bars.
-- **Event Panel**: Live detection log with one-click snapshot viewing.
-- **ROI Editor**: Interactive polygon drawing tool for defining security zones.
-- **Privacy Crop**: Dedicated visual tool for limiting the visible stream area while preserving full-frame AI accuracy.
-- **Visual Feedback**: Real-time card flashing with user-defined colors (Green/Red) upon detection.
+Renaming a camera moves its capture folder (never merges into an existing one); camera names must be unique.
 
 ---
 
 ## Dependencies
 
-- **UI Framework**: PySide6 (Qt for Python 6)
-- **AI Engine**: Ultralytics YOLOv8/v10 + OpenVINO (Inference Acceleration)
-- **Computer Vision**: OpenCV (with MJPG/XVID support)
-- **Industrial**: python-snap7 (Siemens S7 Protocol)
-- **Async**: qasync (Bridges Python's asyncio with Qt's Event Loop)
-- **Storage**: SQLite3
+- **UI**: PySide6, qasync
+- **AI**: Ultralytics (YOLO26), OpenVINO, ONNX / onnxruntime, PyTorch
+- **Computer vision**: OpenCV
+- **Industrial**: python-snap7 (Siemens S7)
+- **Validation**: pydantic v2
+- **Storage**: SQLite3 (stdlib)
+- **Tests**: pytest
+
+PyTorch publishes no macOS Intel wheels after 2.2.2; `requirements.txt` pins torch 2.2.2 / torchvision 0.17.2 / numpy<2 on
+macOS x86_64 only (development). Windows, Linux and Apple Silicon use current versions.
 
 ---
 
 ## Hardware Considerations
 
-Due to its multiprocess architecture, V-Detect scales significantly with CPU cores.
-- **Minimum**: 4 Core (2-4 Cameras)
-- **Recommended**: 8+ Core (8+ Cameras)
-- **Acceleration**: Intel CPU with OpenVINO support is highly recommended for optimal AI latency.
+The multiprocess architecture scales with CPU cores.
+- **Minimum**: 4 cores (2–4 cameras)
+- **Recommended**: 8+ cores (8+ cameras)
+- **Acceleration**: Intel CPU with OpenVINO support recommended; CUDA GPUs use TensorRT when available.
 
 ---
 
 ## Deployment & Packaging
 
-V-Detect is architected for standalone, professional distribution on Windows and Linux.
+### Models
+`data/` is not in git. For offline targets run `python scripts/prepare_models.py [n s ...]` on the build machine (same OS as
+the target) so the exported models are bundled. Without it the app downloads and exports `yolo26n` on first start
+(needs internet; restrictive corporate networks may block the download — then copy `yolo26n.pt` into `data/models` manually).
 
-### 1. Windows Bundling
-- **Tool**: PyInstaller 6.x
-- **Config**: `vdetect.spec`
-- **Output**: Portable directory in `dist/VDetect`
-- **Strategy**: Bundles `torch`, `ultralytics`, `openvino`, and all backend source code while stripping unnecessary UI libraries.
+### Windows
+`python scripts/build.py` → PyInstaller (`vdetect.spec`) → `dist/VDetect`, then Inno Setup (`vdetect_installer.iss`) with
+the version from `backend/version.py` → `Output/VDetect_Setup.exe` (if Inno Setup 6 is installed).
 
-### 2. Windows Installer
-- **Tool**: Inno Setup
-- **Config**: `vdetect_installer.iss`
-- **Feature**: Creates a professional `VDetect_Setup.exe` with desktop shortcuts, start menu integration, and automated versioning.
+### Linux (Ubuntu)
+`./scripts/build_appimage.sh` → PyInstaller + linuxdeploy → `V-Detect-<version>-x86_64.AppImage` (see BUILD_UBUNTU.md).
 
-### 3. Linux Packaging (Ubuntu)
-- **Format**: AppImage
-- **Support**: Uses `scripts/vdetect.desktop` for system integration.
-- **Portable**: Designed to work on generic Ubuntu/Debian installs without user-level Python setup.
+### Autostart (kiosk use)
+`VDetect.exe --install-autostart` or `./V-Detect-….AppImage --install-autostart` registers a full-screen start at login
+using the executable's real path (`--remove-autostart` undoes it). In development: `python scripts/setup_startup.py`.
 
 ---
 
 ## Running Locally
 
 ```bash
-# Setup environment
 python -m venv .venv
-# On Windows
-.venv\Scripts\activate
-# On Linux
-source .venv/bin/activate
-
+# Windows: .venv\Scripts\activate      Linux/macOS: source .venv/bin/activate
 pip install -r requirements.txt
 
-# Launch Application (Development)
-python desktop/main.py
-
-# Build Production Bundle (Windows)
-python scripts/build.py
+pytest                      # test suite
+python desktop/main.py      # run the application
+python scripts/build.py     # Windows production build
 ```
+
+---
+
+## Known Limitations
+
+- Camera passwords are stored in plain text in `cameras_db.json` (protect the data folder with OS permissions).
+- Zone severity (warning/danger) only changes the zone colour; alarm logic does not depend on it.
+- Class IDs are entered as numbers; custom models require knowing their class indices.
+- Very first model export can exceed the 60 s start-up grace, so the camera briefly shows a "no images" fault.

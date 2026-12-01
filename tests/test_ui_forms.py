@@ -1,6 +1,7 @@
 """Alarm rule dialog and camera form, driven headless (QT_QPA_PLATFORM=offscreen)."""
 
 import json
+import os
 
 import pytest
 
@@ -118,3 +119,50 @@ def test_plc_form_fault_bit(ui):
     assert inst["fault_byte"] == 5 and inst["fault_bit"] == 3
     f2 = PLCFormDialog(plc_id="p1")
     assert f2.fault_byte_input.text() == "5" and f2.fault_bit_input.text() == "3"
+
+
+def test_camera_form_validation_and_rename(ui):
+    from desktop.ui.forms.camera_form import CameraFormDialog
+
+    def try_save(dialog):
+        n = len(ui.warnings)
+        dialog.save()
+        return ui.warnings[n] if len(ui.warnings) > n else None
+
+    new = CameraFormDialog()
+    new.ip_input.setText("10.0.0.9")
+    new.password_input.setText("x")
+    new.detect_classes_input.setText("0")
+    new.name_input.setText("hat 1")                       # same folder as "Hat 1"
+    assert "zaten var" in try_save(new)
+    new.name_input.setText("Hat 9")
+    new.ip_input.setText("10.0.0.9:554")
+    assert "IP Adresi geçersiz" in try_save(new)
+    new.ip_input.setText("10.0.0.9")
+    new.detect_classes_input.setText("insan")
+    assert "Sınıf ID geçersiz" in try_save(new)
+    new.detect_classes_input.setText("")
+    assert "En az bir sınıf" in try_save(new)
+    assert new.confidence_input.minimum() == pytest.approx(0.10)
+
+    # Rename moves the capture folder
+    cap_root = ui.AppState.process_mgr.img_path
+    old_dir = os.path.join(cap_root, "Hat 1", "detections")
+    os.makedirs(old_dir, exist_ok=True)
+    f = CameraFormDialog(camera_id="cam_1")
+    f.name_input.setText("Hat 1 Montaj")
+    assert try_save(f) is None and f.result() == 1
+    assert os.path.isdir(os.path.join(cap_root, "Hat 1 Montaj", "detections"))
+    assert not os.path.exists(os.path.join(cap_root, "Hat 1"))
+
+
+def test_plc_form_turkish_range_error(ui):
+    from desktop.ui.forms.plc_form import PLCFormDialog
+
+    f = PLCFormDialog(plc_id="p1")
+    f.lb_bit_input.setText("9")
+    f.save()
+    assert f.result() != 1 and ui.warnings[-1] == "Lifebit Bit: en fazla 7 olmalı"
+    f.lb_bit_input.setText("x")
+    f.save()
+    assert "tam sayı" in ui.warnings[-1]

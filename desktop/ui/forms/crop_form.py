@@ -15,6 +15,7 @@ class CropCanvasWidget(QWidget):
         self.start_point = None
         self.end_point = None
         self.is_drawing = False
+        self.placeholder = "Görüntü bekleniyor..."
         self.setMouseTracking(True)
         self.setCursor(Qt.CrossCursor)
 
@@ -76,7 +77,7 @@ class CropCanvasWidget(QWidget):
 
         if not self.image:
             painter.setPen(Qt.white)
-            painter.drawText(self.rect(), Qt.AlignCenter, "Görüntü bekleniyor...")
+            painter.drawText(self.rect(), Qt.AlignCenter, self.placeholder)
             return
 
         scaled_img = self.image.scaled(self.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
@@ -190,6 +191,9 @@ class CropEditorDialog(QDialog):
                     self.canvas.set_image(buf)
                     if self.canvas.image:
                         self.res_label.setText(f"{self.canvas.image.width()}x{self.canvas.image.height()}")
+                else:
+                    self.canvas.placeholder = "Görüntü alınamadı.\nKamera durdurulmuş ya da bağlantı kopmuş olabilir."
+                    self.canvas.update()
             except RuntimeError:
                 pass  # dialog was closed before the frame arrived
 
