@@ -137,6 +137,15 @@ def test_request_frame_unknown_camera():
     assert asyncio.run(pm.request_frame("nope")) is None
 
 
+def test_compute_zones_uses_zone_color_as_bgr():
+    sq = [{"x": 0, "y": 0}, {"x": 9, "y": 0}, {"x": 9, "y": 9}]
+    zones = [{"id": "a", "name": "A", "points": sq, "color": "#EF4444"},
+             {"id": "b", "name": "B", "points": sq, "severity": "danger"},  # legacy
+             {"id": "c", "name": "C", "points": sq}]
+    colors = [z[2] for z in camera_process._compute_zones(zones)]
+    assert colors == [(0x44, 0x44, 0xEF), (0x44, 0x44, 0xEF), (0x81, 0xB9, 0x10)]
+
+
 def test_overlay_text_is_ascii():
     assert camera_process.overlay_text("Gövde Kapağı İç Şase") == "Govde Kapagi Ic Sase"
     assert camera_process.overlay_text("Otobüs 0.91") == "Otobus 0.91"

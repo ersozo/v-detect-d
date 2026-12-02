@@ -22,6 +22,7 @@ from queue import Empty, Full
 import cv2
 import numpy as np
 from translations import translate_label
+from zone_colors import hex_to_bgr, zone_color
 
 # ---------------------------------------------------------------------------
 # Drawing helpers
@@ -132,15 +133,6 @@ def _blur_face_region(
 # ROI / Zone helpers
 # ---------------------------------------------------------------------------
 
-ZONE_COLORS = [
-    (0, 255, 0),    # green  (warning)
-    (0, 0, 255),    # red    (danger)
-    (0, 255, 255),  # yellow
-    (255, 0, 255),  # magenta
-    (255, 165, 0),  # orange
-]
-
-
 def _compute_roi(roi_points: list[dict] | None):
     """Return (polygon ndarray, bbox dict) or (None, None)."""
     if not roi_points or len(roi_points) < 3:
@@ -155,7 +147,7 @@ def _compute_roi(roi_points: list[dict] | None):
 
 
 def _compute_zones(zones: list[dict] | None):
-    """Convert zone dicts into a list of (id, name, severity, polygon, bbox)."""
+    """Convert zone dicts into a list of (id, name, bgr_color, polygon, bbox)."""
     if not zones:
         return []
     result = []
@@ -172,7 +164,7 @@ def _compute_zones(zones: list[dict] | None):
         result.append((
             z.get("id") or f"zone{len(result)}",
             z.get("name", f"Zone {len(result)+1}"),
-            z.get("severity", "warning"),
+            hex_to_bgr(zone_color(z)),
             polygon,
             bbox,
         ))
@@ -358,7 +350,7 @@ class CameraProcess(multiprocessing.Process):
                         # A detection counts in every zone that contains its
                         # centre (zones may overlap).
                         det["zones"] = [
-                            zid for zid, _n, _s, poly, _bb in zone_data
+                            zid for zid, _n, _c, poly, _bb in zone_data
                             if cv2.pointPolygonTest(poly, (float(cx), float(cy)), False) >= 0
                         ]
                         det["in_roi"] = bool(det["zones"])
@@ -375,17 +367,8 @@ class CameraProcess(multiprocessing.Process):
             display = frame.copy()
             _draw_detections(display, last_detections, class_names, self.blur_faces)
             if zone_data:
-                for i, (_zid, zname, zsev, zpoly, _zbb) in enumerate(zone_data):
-                    # Default color from list
-                    color = ZONE_COLORS[i % len(ZONE_COLORS)]
-
-                    # Force explicit colors for known severities (including legacy TR keys)
-                    if zsev in ["danger", "alarm"]:
-                        color = (0, 0, 255)  # Red (BGR)
-                    elif zsev in ["warning", "uyarı"]:
-                        color = (0, 255, 0)  # Green (BGR)
-
-                    _draw_roi(display, zpoly, color=color, label=zname)
+                for _zid, zname, zcolor, zpoly, _zbb in zone_data:
+                    _draw_roi(display, zpoly, color=zcolor, label=zname)
             else:
                 _draw_roi(display, roi_polygon)
 
@@ -614,11 +597,8 @@ class CameraProcess(multiprocessing.Process):
                         draw = cmd.get("draw", True)
                         if draw:
                             if zone_data:
-                                for i, (_zid, zn, zs, zp, _) in enumerate(zone_data):
-                                    c = ZONE_COLORS[i % len(ZONE_COLORS)]
-                                    if zs == "danger":
-                                        c = (0, 0, 255)
-                                    _draw_roi(frame, zp, color=c, label=zn)
+                                for _zid, zn, zc, zp, _ in zone_data:
+                                    _draw_roi(frame, zp, color=zc, label=zn)
                             elif roi_polygon is not None:
                                 _draw_roi(frame, roi_polygon)
                         quality_params = [cv2.IMWRITE_JPEG_QUALITY, self.jpeg_quality]

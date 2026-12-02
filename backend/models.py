@@ -121,10 +121,10 @@ class ROIPoint(BaseModel):
 
 
 class ROIZone(BaseModel):
-    """Named ROI zone with optional severity level."""
+    """Named ROI zone; ``color`` (#RRGGBB) is visual only."""
     name: str
     points: list[ROIPoint]
-    severity: str = "warning"
+    color: str = "#10B981"
 
 
 class ROIUpdate(BaseModel):

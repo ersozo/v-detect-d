@@ -47,6 +47,17 @@ def test_zone_ids_assigned_on_load(cfg_dir):
     assert config.load_cameras()["c"]["zones"][0]["id"].startswith("z_")
 
 
+def test_legacy_zone_severity_migrated_to_color(cfg_dir):
+    zones = [{"id": "z1", "name": "A", "points": [], "severity": "danger"},
+             {"id": "z2", "name": "B", "points": [], "severity": "warning"},
+             {"id": "z3", "name": "C", "points": [], "color": "#a855f7"},
+             {"id": "z4", "name": "D", "points": [], "color": "bogus"}]
+    (cfg_dir / "cameras_db.json").write_text(json.dumps({"c": dict(CAM, id="c", zones=zones)}))
+    loaded = config.load_cameras()["c"]["zones"]
+    assert [z["color"] for z in loaded] == ["#EF4444", "#10B981", "#A855F7", "#10B981"]
+    assert all("severity" not in z for z in loaded)
+
+
 def test_plc_config_round_trip(cfg_dir):
     data = {"instances": {"p1": {"id": "p1", "name": "P"}}, "default_plc_id": "p1"}
     config.save_plc_config(data)

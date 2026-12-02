@@ -116,11 +116,15 @@ def new_id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex[:8]}"
 
 
-def ensure_zone_ids(zones: list | None) -> None:
-    """Give every zone a stable id (alarm rules reference zones by id)."""
+def normalize_zones(zones: list | None) -> None:
+    """In place: give every zone a stable id (alarm rules reference zones by
+    id) and a colour (migrating the obsolete, colour-only ``severity``)."""
+    from backend.zone_colors import migrate_zone_color
     for z in zones or []:
-        if isinstance(z, dict) and not z.get("id"):
-            z["id"] = new_id("z")
+        if isinstance(z, dict):
+            if not z.get("id"):
+                z["id"] = new_id("z")
+            migrate_zone_color(z)
 
 
 # --- Camera config ---
@@ -139,7 +143,7 @@ def load_cameras() -> dict[str, dict]:
     invalid = 0
     for cam_id, cam_data in data.items():
         try:
-            ensure_zone_ids(cam_data.get("zones"))
+            normalize_zones(cam_data.get("zones"))
             # Validate and apply defaults via Pydantic
             cfg = CameraConfig(**cam_data)
             dump = cfg.model_dump()

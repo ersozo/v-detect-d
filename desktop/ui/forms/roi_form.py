@@ -2,14 +2,21 @@ import math
 import numpy as np
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
-    QPushButton, QComboBox, QWidget, QListWidget, QListWidgetItem,
-    QMessageBox, QSplitter
+    QPushButton, QWidget, QListWidget, QListWidgetItem,
+    QMessageBox, QSplitter, QButtonGroup, QGridLayout
 )
 from PySide6.QtCore import Qt, Signal, QPointF
-from PySide6.QtGui import QPainter, QColor, QPen, QImage, QPolygonF
+from PySide6.QtGui import QPainter, QColor, QPen, QImage, QPolygonF, QPixmap, QIcon
 
 from desktop.core.app_state import AppState
-from backend.config import new_id, ensure_zone_ids
+from backend.config import new_id, normalize_zones
+from backend.zone_colors import ZONE_PALETTE, zone_color, next_free_color
+
+
+def _color_icon(hex_color: str, size: int = 14) -> QIcon:
+    pm = QPixmap(size, size)
+    pm.fill(QColor(hex_color))
+    return QIcon(pm)
 
 class RoiCanvasWidget(QWidget):
     point_added = Signal(QPointF)
@@ -145,7 +152,7 @@ class RoiCanvasWidget(QWidget):
                 continue
 
             poly = QPolygonF([to_view(QPointF(p["x"], p["y"])) for p in pts])
-            color = QColor("#10b981") if zone.get("severity") == "warning" else QColor("#ef4444")
+            color = QColor(zone_color(zone))
 
             fill_color = QColor(color)
             fill_color.setAlphaF(0.25)
@@ -203,13 +210,13 @@ class RoiEditorDialog(QDialog):
         cam_data = AppState.cameras.get(self.camera_id, {})
         if cam_data.get("zones"):
             self.zones = [dict(z) for z in cam_data["zones"]]
-            ensure_zone_ids(self.zones)
+            normalize_zones(self.zones)
         elif cam_data.get("roi"):
             self.zones = [{
                 "id": new_id("z"),
                 "name": "Main Zone",
                 "points": cam_data["roi"],
-                "severity": "warning"
+                "color": next_free_color([]),
             }]
 
         self.setup_ui()
@@ -247,21 +254,47 @@ class RoiEditorDialog(QDialog):
         sidebar_layout.addWidget(QLabel("Yeni Bölge:"))
         self.z_name_in = QLineEdit()
         self.z_name_in.setPlaceholderText("örn. Güvenlik Bölgesi")
-        self.z_sev_cb = QComboBox()
-        self.z_sev_cb.addItem("Yeşil (Uyarı)", "warning")
-        self.z_sev_cb.addItem("Kırmızı (Alarm)", "danger")
+
+        # Colour palette (visual only: editor, video overlay, snapshots)
+        palette = QWidget()
+        palette_layout = QGridLayout(palette)
+        palette_layout.setContentsMargins(0, 0, 0, 0)
+        palette_layout.setSpacing(6)
+        self.color_group = QButtonGroup(self)
+        self.color_group.setExclusive(True)
+        per_row = 4
+        for i, (hex_color, label) in enumerate(ZONE_PALETTE):
+            btn = QPushButton()
+            btn.setCheckable(True)
+            btn.setFixedSize(32, 26)
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.setProperty("zone_color", hex_color)
+            btn.setStyleSheet(
+                f"QPushButton {{ background-color: {hex_color}; border: 2px solid #374151;"
+                f" border-radius: 4px; }}"
+                f"QPushButton:checked {{ border: 3px solid #2563EB; }}"
+            )
+            self.color_group.addButton(btn, i)
+            btn.setToolTip(f"{label} — listede bir bölge seçiliyse onun rengini değiştirir")
+            palette_layout.addWidget(btn, i // per_row, i % per_row)
+        self._select_color(next_free_color(self.zones))
 
         add_btn = QPushButton("Listeye Ekle")
         add_btn.clicked.connect(self.add_current_zone)
 
         sidebar_layout.addWidget(self.z_name_in)
-        sidebar_layout.addWidget(QLabel("Kritiklik Seviyesi:"))
-        sidebar_layout.addWidget(self.z_sev_cb)
+        sidebar_layout.addWidget(QLabel("Bölge Rengi:"))
+        sidebar_layout.addWidget(palette)
         sidebar_layout.addWidget(add_btn)
 
         sidebar_layout.addWidget(QLabel("Mevcut Bölgeler:"))
         self.zone_list = QListWidget()
+        self.zone_list.itemSelectionChanged.connect(self._on_zone_selected)
         sidebar_layout.addWidget(self.zone_list)
+        # Clicking a colour recolours the selected zone; starting a new
+        # drawing deselects, so the palette then applies to the new zone.
+        self.color_group.idClicked.connect(self._on_color_clicked)
+        self.canvas.point_added.connect(lambda _p: self.zone_list.clearSelection())
 
         remove_btn = QPushButton("Seçili Bölgeyi Sil")
         remove_btn.clicked.connect(self.remove_zone)
@@ -283,12 +316,33 @@ class RoiEditorDialog(QDialog):
 
         main_layout.addLayout(btns)
 
+    def _selected_zone_index(self):
+        sel = self.zone_list.selectedItems()
+        return sel[0].data(Qt.UserRole) if sel else None
+
+    def _on_zone_selected(self):
+        idx = self._selected_zone_index()
+        if idx is None:
+            self._select_color(next_free_color(self.zones))
+        else:
+            self._select_color(zone_color(self.zones[idx]))
+
+    def _on_color_clicked(self, _btn_id):
+        idx = self._selected_zone_index()
+        if idx is None:
+            return
+        self.zones[idx]["color"] = self.selected_color()
+        self.update_zone_list()
+        self.zone_list.setCurrentRow(idx)
+
     def update_zone_list(self):
+        self.zone_list.blockSignals(True)
         self.zone_list.clear()
         for idx, z in enumerate(self.zones):
-            item = QListWidgetItem(f"{z['name']} ({z['severity']}) - {len(z['points'])} pts")
+            item = QListWidgetItem(_color_icon(zone_color(z)), f"{z['name']} - {len(z['points'])} pts")
             item.setData(Qt.UserRole, idx)
             self.zone_list.addItem(item)
+        self.zone_list.blockSignals(False)
         self.canvas.set_zones(self.zones)
 
     def add_current_zone(self):
@@ -303,12 +357,23 @@ class RoiEditorDialog(QDialog):
             "id": new_id("z"),
             "name": name,
             "points": points,
-            "severity": self.z_sev_cb.currentData()
+            "color": self.selected_color(),
         })
 
         self.canvas.reset_drawing()
         self.z_name_in.clear()
         self.update_zone_list()
+        self._select_color(next_free_color(self.zones))
+
+    def selected_color(self) -> str:
+        btn = self.color_group.checkedButton()
+        return btn.property("zone_color") if btn else next_free_color(self.zones)
+
+    def _select_color(self, hex_color: str) -> None:
+        for btn in self.color_group.buttons():
+            if btn.property("zone_color") == hex_color:
+                btn.setChecked(True)
+                return
 
     def remove_zone(self):
         sel = self.zone_list.selectedItems()
@@ -331,6 +396,7 @@ class RoiEditorDialog(QDialog):
                 return
         del self.zones[idx]
         self.update_zone_list()
+        self._on_zone_selected()  # nothing selected now: back to next free colour
 
     def fetch_preview(self):
         import asyncio

@@ -166,3 +166,41 @@ def test_plc_form_turkish_range_error(ui):
     f.lb_bit_input.setText("x")
     f.save()
     assert "tam sayı" in ui.warnings[-1]
+
+
+def test_zone_editor_color_palette(ui, monkeypatch):
+    from PySide6.QtCore import QPointF
+    from desktop.ui.forms.roi_form import RoiEditorDialog
+    from backend.zone_colors import ZONE_PALETTE
+
+    monkeypatch.setattr(RoiEditorDialog, "fetch_preview", lambda self: None)
+    sent = []
+    monkeypatch.setattr(ui.AppState.process_mgr, "send_command", lambda cid, cmd: sent.append(cmd))
+    d = RoiEditorDialog(camera_id="cam_1")
+    # the existing zone (no colour in the file) got the default; the next free one is pre-selected
+    assert d.zones[0]["color"] == ZONE_PALETTE[0][0]
+    assert d.selected_color() == ZONE_PALETTE[1][0]
+
+    purple = next(h for h, _ in ZONE_PALETTE if h == "#A855F7")
+    next(b for b in d.color_group.buttons() if b.property("zone_color") == purple).click()
+    d.canvas.active_points = [QPointF(0, 0), QPointF(5, 0), QPointF(5, 5)]
+    d.canvas.is_closed = True
+    d.z_name_in.setText("Kapak")
+    d.add_current_zone()
+    assert d.zones[-1]["color"] == purple and "severity" not in d.zones[-1]
+    assert d.selected_color() == ZONE_PALETTE[1][0]  # still unused
+
+    # recolour an existing zone: select it, click a colour
+    red = "#EF4444"
+    d.zone_list.setCurrentRow(0)
+    assert d.selected_color() == ZONE_PALETTE[0][0]  # palette follows the selection
+    next(b for b in d.color_group.buttons() if b.property("zone_color") == red).click()
+    assert d.zones[0]["color"] == red and d.zone_list.currentRow() == 0
+    # starting a new drawing deselects, so the palette no longer recolours that zone
+    d.canvas.point_added.emit(QPointF(1, 1))
+    assert d.zone_list.selectedItems() == []
+
+    d.save_zones()
+    saved = ui.load()["cam_1"]["zones"]
+    assert [z["color"] for z in saved] == [red, purple]
+    assert sent[-1]["cmd"] == "set_zones"

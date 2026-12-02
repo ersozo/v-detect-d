@@ -137,7 +137,8 @@ Configured per camera in **Kamera Ayarları → Alarm Kuralı Ayarla** (`camera[
 
 Safety behaviour: a rule referring to a deleted zone never fires; no evaluation while the camera is stale, the AI is paused
 for data collection, the model failed to load, or the PLC trigger is unknown. Rule and anchor classes are added to the
-detector's class list automatically. Zones carry stable ids (`z_xxxxxxxx`) so renaming a zone does not break rules.
+detector's class list automatically. Zones carry stable ids (`z_xxxxxxxx`) so renaming a zone does not break rules. A zone's `color`
+(`#RRGGBB`, picked from a palette) is purely visual; older configs with `severity` are migrated on load.
 
 ## Camera Fault Monitoring
 
@@ -238,6 +239,7 @@ backend/
 ├── logging_setup.py        Central logging: child→main queue, rotating file, UI buffer, masking
 ├── config.py               Paths and crash-safe JSON persistence
 ├── models.py               Pydantic models (cameras, zones, rules, PLCs)
+├── zone_colors.py          Zone colour palette, legacy severity migration, hex→BGR
 ├── translations.py         COCO class names → Turkish
 └── version.py
 
@@ -334,6 +336,5 @@ python scripts/build.py     # Windows production build
 ## Known Limitations
 
 - Camera passwords are stored in plain text in `cameras_db.json` (protect the data folder with OS permissions).
-- Zone severity (warning/danger) only changes the zone colour; alarm logic does not depend on it.
 - Class IDs are entered as numbers; custom models require knowing their class indices.
 - Very first model export can exceed the 60 s start-up grace, so the camera briefly shows a "no images" fault.

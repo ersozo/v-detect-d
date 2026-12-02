@@ -45,8 +45,8 @@ def _square(x1, y1, x2, y2):
 
 
 ZONES = [
-    {"id": "z_govde", "name": "Gövde", "severity": "danger", "points": _square(230, 130, 1030, 610)},
-    {"id": "z_kapak", "name": "Kapak", "severity": "warning", "points": _square(620, 230, 950, 510)},
+    {"id": "z_govde", "name": "Gövde", "color": "#EF4444", "points": _square(230, 130, 1030, 610)},
+    {"id": "z_kapak", "name": "Kapak", "color": "#10B981", "points": _square(620, 230, 950, 510)},
 ]
 
 
@@ -110,8 +110,8 @@ def annotated_frame(img: np.ndarray) -> np.ndarray:
     dets += [{"x1": x - 26, "y1": y - 26, "x2": x + 26, "y2": y + 26, "confidence": 0.88,
               "class_id": CLS_SOMUN, "in_roi": True} for i, (x, y) in enumerate(NUTS) if i != MISSING_NUT]
     cp._draw_detections(frame, dets, CLASS_NAMES)
-    for (_zid, name, sev, poly, _bb) in cp._compute_zones(ZONES):
-        cp._draw_roi(frame, poly, color=(0, 0, 255) if sev == "danger" else (0, 255, 0), label=name)
+    for (_zid, name, color, poly, _bb) in cp._compute_zones(ZONES):
+        cp._draw_roi(frame, poly, color=color, label=name)
     return frame
 
 
