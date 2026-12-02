@@ -3,14 +3,15 @@ import numpy as np
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QWidget, QListWidget, QListWidgetItem,
-    QMessageBox, QSplitter, QButtonGroup, QGridLayout
+    QMessageBox, QSplitter
 )
 from PySide6.QtCore import Qt, Signal, QPointF
 from PySide6.QtGui import QPainter, QColor, QPen, QImage, QPolygonF, QPixmap, QIcon
 
 from desktop.core.app_state import AppState
 from backend.config import new_id, normalize_zones
-from backend.zone_colors import ZONE_PALETTE, zone_color, next_free_color
+from backend.zone_colors import zone_color, next_free_color
+from desktop.ui.color_button import ColorButton
 
 
 def _color_icon(hex_color: str, size: int = 14) -> QIcon:
@@ -255,45 +256,29 @@ class RoiEditorDialog(QDialog):
         self.z_name_in = QLineEdit()
         self.z_name_in.setPlaceholderText("örn. Güvenlik Bölgesi")
 
-        # Colour palette (visual only: editor, video overlay, snapshots)
-        palette = QWidget()
-        palette_layout = QGridLayout(palette)
-        palette_layout.setContentsMargins(0, 0, 0, 0)
-        palette_layout.setSpacing(6)
-        self.color_group = QButtonGroup(self)
-        self.color_group.setExclusive(True)
-        per_row = 4
-        for i, (hex_color, label) in enumerate(ZONE_PALETTE):
-            btn = QPushButton()
-            btn.setCheckable(True)
-            btn.setFixedSize(32, 26)
-            btn.setCursor(Qt.PointingHandCursor)
-            btn.setProperty("zone_color", hex_color)
-            btn.setStyleSheet(
-                f"QPushButton {{ background-color: {hex_color}; border: 2px solid #374151;"
-                f" border-radius: 4px; }}"
-                f"QPushButton:checked {{ border: 3px solid #2563EB; }}"
-            )
-            self.color_group.addButton(btn, i)
-            btn.setToolTip(f"{label} — listede bir bölge seçiliyse onun rengini değiştirir")
-            palette_layout.addWidget(btn, i // per_row, i % per_row)
-        self._select_color(next_free_color(self.zones))
+        # Visual only (editor, video overlay, snapshots). Same picker as the
+        # camera's alarm colour.  New zones default to an unused colour.
+        self.color_btn = ColorButton(next_free_color(self.zones), "Bölge Rengi Seç")
+        self.color_btn.setToolTip("Listede bir bölge seçiliyse onun rengini değiştirir")
+        color_row = QHBoxLayout()
+        color_row.addWidget(QLabel("Bölge Rengi:"))
+        color_row.addWidget(self.color_btn)
+        color_row.addStretch()
 
         add_btn = QPushButton("Listeye Ekle")
         add_btn.clicked.connect(self.add_current_zone)
 
         sidebar_layout.addWidget(self.z_name_in)
-        sidebar_layout.addWidget(QLabel("Bölge Rengi:"))
-        sidebar_layout.addWidget(palette)
+        sidebar_layout.addLayout(color_row)
         sidebar_layout.addWidget(add_btn)
 
         sidebar_layout.addWidget(QLabel("Mevcut Bölgeler:"))
         self.zone_list = QListWidget()
         self.zone_list.itemSelectionChanged.connect(self._on_zone_selected)
         sidebar_layout.addWidget(self.zone_list)
-        # Clicking a colour recolours the selected zone; starting a new
-        # drawing deselects, so the palette then applies to the new zone.
-        self.color_group.idClicked.connect(self._on_color_clicked)
+        # Picking a colour recolours the selected zone; starting a new
+        # drawing deselects, so the colour then applies to the new zone.
+        self.color_btn.color_picked.connect(self._on_color_picked)
         self.canvas.point_added.connect(lambda _p: self.zone_list.clearSelection())
 
         remove_btn = QPushButton("Seçili Bölgeyi Sil")
@@ -327,11 +312,11 @@ class RoiEditorDialog(QDialog):
         else:
             self._select_color(zone_color(self.zones[idx]))
 
-    def _on_color_clicked(self, _btn_id):
+    def _on_color_picked(self, color: str):
         idx = self._selected_zone_index()
         if idx is None:
             return
-        self.zones[idx]["color"] = self.selected_color()
+        self.zones[idx]["color"] = color
         self.update_zone_list()
         self.zone_list.setCurrentRow(idx)
 
@@ -366,14 +351,10 @@ class RoiEditorDialog(QDialog):
         self._select_color(next_free_color(self.zones))
 
     def selected_color(self) -> str:
-        btn = self.color_group.checkedButton()
-        return btn.property("zone_color") if btn else next_free_color(self.zones)
+        return self.color_btn.color()
 
     def _select_color(self, hex_color: str) -> None:
-        for btn in self.color_group.buttons():
-            if btn.property("zone_color") == hex_color:
-                btn.setChecked(True)
-                return
+        self.color_btn.set_color(hex_color)
 
     def remove_zone(self):
         sel = self.zone_list.selectedItems()

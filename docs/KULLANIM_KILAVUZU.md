@@ -127,10 +127,11 @@ Kameraya özel bit girilmese bile işaretli PLC'nin ortak *Tetik (Detection)* ve
 
 1. Görüntü üzerinde köşe noktalarına sırayla **tıklayın** (en az 3 nokta).
 2. Şekli kapatmak için **ilk noktaya yakın tıklayın** (sarı nokta) veya **çift tıklayın**.
-3. Sağda bölgeye bir **ad** verin, paletten bir **Bölge Rengi** seçin ve **Listeye Ekle**'ye basın.
+3. Sağda bölgeye bir **ad** verin, gerekirse **Bölge Rengi** düğmesine tıklayıp renk seçin
+   (alarm rengi seçimiyle aynı pencere) ve **Listeye Ekle**'ye basın.
    Renk yalnızca görseldir (editör, canlı görüntü, kayıtlı görüntüler); alarm mantığını etkilemez.
-   Her yeni bölge için henüz kullanılmamış bir renk otomatik seçilir.
-   Mevcut bir bölgenin rengini değiştirmek için listeden bölgeyi seçip paletten yeni renge tıklayın.
+   Her yeni bölge için henüz kullanılmamış bir renk otomatik önerilir.
+   Mevcut bir bölgenin rengini değiştirmek için listeden bölgeyi seçip **Bölge Rengi** düğmesiyle yeni rengi seçin.
 4. Gerekirse başka bölgeler çizin, sonra **Kaydet**.
 
 - *Geri Al* son noktayı, *Çizimi Temizle* henüz eklenmemiş çizimi siler.

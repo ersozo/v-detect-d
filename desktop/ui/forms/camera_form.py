@@ -1,10 +1,11 @@
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel,
     QLineEdit, QPushButton, QComboBox, QCheckBox, QMessageBox, QGroupBox, QSpinBox,
-    QDoubleSpinBox, QColorDialog, QTableWidget, QTableWidgetItem, QHeaderView
+    QDoubleSpinBox, QTableWidget, QTableWidgetItem, QHeaderView
 )
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
+
+from desktop.ui.color_button import ColorButton
 from desktop.core.app_state import AppState
 from backend.config import new_id
 from backend.models import CameraConfig
@@ -121,11 +122,7 @@ class CameraFormDialog(QDialog):
         img_layout = QVBoxLayout(img_group)
 
         # Alarm Flash Color Picker
-        self.current_alarm_color = "#10B981"
-        self.alarm_color_btn = QPushButton()
-        self.alarm_color_btn.setFixedWidth(80)
-        self.alarm_color_btn.setCursor(Qt.PointingHandCursor)
-        self.alarm_color_btn.clicked.connect(self.pick_alarm_color)
+        self.alarm_color_btn = ColorButton("#10B981", "Alarm Rengi Seç")
 
         flash_layout = QHBoxLayout()
         flash_layout.addWidget(QLabel("Alarm Flash Rengi:"))
@@ -216,8 +213,7 @@ class CameraFormDialog(QDialog):
         self.frame_skip_input.setValue(int(d.get("frame_skip")))
         self.confidence_input.setValue(float(d.get("confidence")))
         self.blur_faces_checkbox.setChecked(bool(d.get("blur_faces")))
-        self.current_alarm_color = d.get("alarm_color")
-        self.update_color_button()
+        self.alarm_color_btn.set_color(d.get("alarm_color") or "#10B981")
         self.update_roi_btn_text()
 
         self.crop_enabled_check.setChecked(bool(d.get("crop_enabled")))
@@ -314,7 +310,7 @@ class CameraFormDialog(QDialog):
                 "crop_y": self.crop_y_input.value(),
                 "crop_w": self.crop_w_input.value(),
                 "crop_h": self.crop_h_input.value(),
-                "alarm_color": self.current_alarm_color,
+                "alarm_color": self.alarm_color_btn.color(),
                 "detect_classes": detect_classes,
                 "custom_model": self.custom_model_input.text() or None,
                 "plc_outputs": [],
@@ -436,30 +432,3 @@ class CameraFormDialog(QDialog):
             self.crop_y_input.setValue(y)
             self.crop_w_input.setValue(w)
             self.crop_h_input.setValue(h)
-
-    def pick_alarm_color(self):
-        color = QColorDialog.getColor(QColor(self.current_alarm_color), self, "Alarm Rengi Seç")
-        if color.isValid():
-            self.current_alarm_color = color.name().upper()
-            self.update_color_button()
-
-    def update_color_button(self):
-        # Contrasting text color based on background luminance
-        c = QColor(self.current_alarm_color)
-        lum = (0.299 * c.red() + 0.587 * c.green() + 0.114 * c.blue()) / 255
-        text_color = "#000000" if lum > 0.5 else "#FFFFFF"
-        
-        self.alarm_color_btn.setText(self.current_alarm_color)
-        self.alarm_color_btn.setStyleSheet(f"""
-            QPushButton {{
-                background-color: {self.current_alarm_color};
-                color: {text_color};
-                border: 1px solid #374151;
-                border-radius: 4px;
-                font-weight: bold;
-                padding: 4px;
-            }}
-            QPushButton:hover {{
-                border: 2px solid #50e3c2;
-            }}
-        """)

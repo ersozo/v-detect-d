@@ -7,20 +7,20 @@ camera subprocess can import it.
 
 import re
 
-# (hex, Turkish label) — order is the order shown in the zone editor.
+# Default colours offered to new zones, in order (any colour can be picked).
 # Blue is left out on purpose: the editor draws the in-progress polygon in blue.
 ZONE_PALETTE = [
-    ("#10B981", "Yeşil"),
-    ("#EF4444", "Kırmızı"),
-    ("#EAB308", "Sarı"),
-    ("#F97316", "Turuncu"),
-    ("#A855F7", "Mor"),
-    ("#EC4899", "Pembe"),
-    ("#06B6D4", "Turkuaz"),
-    ("#84CC16", "Açık Yeşil"),
+    "#10B981",  # green
+    "#EF4444",  # red
+    "#EAB308",  # yellow
+    "#F97316",  # orange
+    "#A855F7",  # purple
+    "#EC4899",  # pink
+    "#06B6D4",  # cyan
+    "#84CC16",  # lime
 ]
 
-DEFAULT_ZONE_COLOR = ZONE_PALETTE[0][0]
+DEFAULT_ZONE_COLOR = ZONE_PALETTE[0]
 
 # Zones saved before colours existed carried a "severity" that only picked
 # green or red.  Includes the old Turkish keys the overlay used to accept.
@@ -53,9 +53,9 @@ def hex_to_bgr(hex_color: str) -> tuple[int, int, int]:
 
 
 def next_free_color(zones: list[dict]) -> str:
-    """First palette colour no zone uses yet (cycles when all are taken)."""
+    """First default colour no zone uses yet (cycles when all are taken)."""
     used = {zone_color(z) for z in zones}
-    for hex_color, _ in ZONE_PALETTE:
+    for hex_color in ZONE_PALETTE:
         if hex_color not in used:
             return hex_color
-    return ZONE_PALETTE[len(zones) % len(ZONE_PALETTE)][0]
+    return ZONE_PALETTE[len(zones) % len(ZONE_PALETTE)]

@@ -97,10 +97,15 @@ def test_alarm_rules_dialog_and_camera_form(ui):
     assert cam["alarm_rules"]["rules"][0]["id"] == ids[0]           # preserved
     assert cam["data_collection"] == {"enabled": False, "mode": "video", "interval": 7}
 
+    assert cam["alarm_color"] == "#10B981"                           # default kept
+
     f2 = CameraFormDialog(camera_id="cam_1")
+    assert f2.alarm_color_btn.text() == "#10B981"
+    f2.alarm_color_btn.set_color("#ef4444")
     f2.plc_table.cellWidget(0, 2).setValue(-1)  # "Yok"
     f2.save()
     assert ui.load()["cam_1"]["plc_outputs"][0]["byte_idx"] is None
+    assert ui.load()["cam_1"]["alarm_color"] == "#EF4444"
     assert ("p1", None, 2, 6) in ui.AppState.plc_mgr._pending_clears
 
 
@@ -168,39 +173,56 @@ def test_plc_form_turkish_range_error(ui):
     assert "tam sayı" in ui.warnings[-1]
 
 
-def test_zone_editor_color_palette(ui, monkeypatch):
+def test_zone_editor_color_picker(ui, monkeypatch):
     from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QColor
+    from PySide6.QtWidgets import QColorDialog
     from desktop.ui.forms.roi_form import RoiEditorDialog
     from backend.zone_colors import ZONE_PALETTE
 
     monkeypatch.setattr(RoiEditorDialog, "fetch_preview", lambda self: None)
     sent = []
     monkeypatch.setattr(ui.AppState.process_mgr, "send_command", lambda cid, cmd: sent.append(cmd))
-    d = RoiEditorDialog(camera_id="cam_1")
-    # the existing zone (no colour in the file) got the default; the next free one is pre-selected
-    assert d.zones[0]["color"] == ZONE_PALETTE[0][0]
-    assert d.selected_color() == ZONE_PALETTE[1][0]
+    picked = []  # next colour the (faked) colour dialog returns
 
-    purple = next(h for h, _ in ZONE_PALETTE if h == "#A855F7")
-    next(b for b in d.color_group.buttons() if b.property("zone_color") == purple).click()
+    def fake_get_color(initial, parent, title):
+        picked.append(initial.name().upper())  # what the dialog opened with
+        return QColor(dialog_answer[0])
+    dialog_answer = [None]
+    monkeypatch.setattr(QColorDialog, "getColor", staticmethod(fake_get_color))
+
+    d = RoiEditorDialog(camera_id="cam_1")
+    # the existing zone (no colour in the file) got the default; the next free one is preset
+    assert d.zones[0]["color"] == ZONE_PALETTE[0]
+    assert d.selected_color() == ZONE_PALETTE[1] and d.color_btn.text() == ZONE_PALETTE[1]
+
+    # any colour can be picked, not only the defaults
+    dialog_answer[0] = "#123abc"
+    d.color_btn.click()
+    assert picked[-1] == ZONE_PALETTE[1] and d.selected_color() == "#123ABC"
     d.canvas.active_points = [QPointF(0, 0), QPointF(5, 0), QPointF(5, 5)]
     d.canvas.is_closed = True
     d.z_name_in.setText("Kapak")
     d.add_current_zone()
-    assert d.zones[-1]["color"] == purple and "severity" not in d.zones[-1]
-    assert d.selected_color() == ZONE_PALETTE[1][0]  # still unused
+    assert d.zones[-1]["color"] == "#123ABC" and "severity" not in d.zones[-1]
+    assert d.selected_color() == ZONE_PALETTE[1]  # still unused
 
-    # recolour an existing zone: select it, click a colour
-    red = "#EF4444"
+    # cancelling the dialog changes nothing
+    dialog_answer[0] = None  # QColor(None) is invalid = cancelled
+    d.color_btn.click()
+    assert d.selected_color() == ZONE_PALETTE[1]
+
+    # recolour an existing zone: select it, pick a colour
     d.zone_list.setCurrentRow(0)
-    assert d.selected_color() == ZONE_PALETTE[0][0]  # palette follows the selection
-    next(b for b in d.color_group.buttons() if b.property("zone_color") == red).click()
-    assert d.zones[0]["color"] == red and d.zone_list.currentRow() == 0
-    # starting a new drawing deselects, so the palette no longer recolours that zone
+    assert d.selected_color() == ZONE_PALETTE[0]  # button follows the selection
+    dialog_answer[0] = "#EF4444"
+    d.color_btn.click()
+    assert d.zones[0]["color"] == "#EF4444" and d.zone_list.currentRow() == 0
+    # starting a new drawing deselects, so the picker no longer recolours that zone
     d.canvas.point_added.emit(QPointF(1, 1))
     assert d.zone_list.selectedItems() == []
 
     d.save_zones()
     saved = ui.load()["cam_1"]["zones"]
-    assert [z["color"] for z in saved] == [red, purple]
+    assert [z["color"] for z in saved] == ["#EF4444", "#123ABC"]
     assert sent[-1]["cmd"] == "set_zones"

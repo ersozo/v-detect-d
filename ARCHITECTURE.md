@@ -138,7 +138,7 @@ Configured per camera in **Kamera Ayarları → Alarm Kuralı Ayarla** (`camera[
 Safety behaviour: a rule referring to a deleted zone never fires; no evaluation while the camera is stale, the AI is paused
 for data collection, the model failed to load, or the PLC trigger is unknown. Rule and anchor classes are added to the
 detector's class list automatically. Zones carry stable ids (`z_xxxxxxxx`) so renaming a zone does not break rules. A zone's `color`
-(`#RRGGBB`, picked from a palette) is purely visual; older configs with `severity` are migrated on load.
+(`#RRGGBB`, picked with the same colour dialog as the alarm colour) is purely visual; older configs with `severity` are migrated on load.
 
 ## Camera Fault Monitoring
 
@@ -217,6 +217,7 @@ desktop/
     ├── main_window.py      Dashboard: camera grid, full-screen toggle, event sidebar
     ├── camera_widget.py    CameraCard + CameraWorker (frame decoding thread), alarm/fault visuals
     ├── log_window.py       "Log": live log viewer with filters
+    ├── color_button.py     Shared colour picker button (alarm colour, zone colour)
     └── forms/
         ├── camera_form.py          Connection, AI, image and PLC output settings (+ validation)
         ├── alarm_rule_form.py      Alarm rule editor with live counts
@@ -239,7 +240,7 @@ backend/
 ├── logging_setup.py        Central logging: child→main queue, rotating file, UI buffer, masking
 ├── config.py               Paths and crash-safe JSON persistence
 ├── models.py               Pydantic models (cameras, zones, rules, PLCs)
-├── zone_colors.py          Zone colour palette, legacy severity migration, hex→BGR
+├── zone_colors.py          Zone default colours, legacy severity migration, hex→BGR
 ├── translations.py         COCO class names → Turkish
 └── version.py
 
