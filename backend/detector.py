@@ -26,12 +26,18 @@ ultralytics.utils.checks.check_requirements = dummy_check
 
 from ultralytics import YOLO
 from config import MODELS_DIR, BUNDLED_MODELS_DIR
+from model_paths import is_official, model_kind, resolve_model
 
 logger = logging.getLogger(__name__)
 
 EXPORT_LOCK_STALE_S = 30 * 60   # a lock older than this is from a crashed export
 EXPORT_WAIT_S = 30 * 60
 COMPLETE_MARKER = ".export_complete"
+
+
+def _short(e: Exception, limit: int = 160) -> str:
+    msg = " ".join(str(e).split()) or type(e).__name__
+    return msg if len(msg) <= limit else msg[: limit - 1] + "…"
 
 
 def _marker_path(export_path: str) -> str:
@@ -112,6 +118,8 @@ class Detector:
     def __init__(self, model_path: str = "yolo26n.pt", confidence: float = 0.5):
         self.confidence = max(0.1, min(1.0, confidence))
         self._model: YOLO | None = None
+        # Short Turkish reason shown in the UI when the model failed to load
+        self.error: str | None = None
         self._load_model(model_path)
 
     # ------------------------------------------------------------------
@@ -122,25 +130,29 @@ class Detector:
         import torch
         device = "cuda" if torch.cuda.is_available() else "cpu"
 
-        if model_input in ["n", "s", "m", "l", "x"]:
-            model_filename = f"yolo26{model_input}.pt"
-        else:
-            model_filename = model_input
+        # 1. Resolve the setting ("n", "best", "best.pt", a folder, an
+        #    absolute path) to a file: user models first, then bundled.
+        model_path, exists = resolve_model(model_input, MODELS_DIR, BUNDLED_MODELS_DIR)
+        kind = model_kind(model_path)
+        if not exists and not is_official(model_path):
+            self.error = f"Model dosyası bulunamadı: '{model_input}' ({MODELS_DIR} klasörüne koyun)"
+            logger.error("Model file not found for '%s' (looked in %s)", model_input, MODELS_DIR)
+            return
 
-        # 1. Resolve Path: Check if it's absolute, or file in MODELS_DIR, or bundled
-        if os.path.isabs(model_filename):
-            model_pt = model_filename
-        else:
-            # Check for user-uploaded models first
-            user_path = os.path.join(MODELS_DIR, model_filename)
-            if os.path.exists(user_path):
-                model_pt = user_path
-            # Fallback to bundled models
-            elif BUNDLED_MODELS_DIR and os.path.exists(os.path.join(BUNDLED_MODELS_DIR, model_filename)):
-                model_pt = os.path.join(BUNDLED_MODELS_DIR, model_filename)
-            else:
-                # Default to user path (may not exist yet, will trigger download/fail)
-                model_pt = user_path
+        # Already optimized (OpenVINO folder / ONNX / TensorRT): load as is
+        if kind in ("openvino", "onnx", "engine"):
+            try:
+                self._model = YOLO(model_path, task="detect")
+                logger.info("Loaded %s model: %s", kind, model_path)
+            except Exception as e:
+                self.error = f"Model yüklenemedi ({os.path.basename(model_path)}): {_short(e)}"
+                logger.error("CRITICAL error loading model %s: %s", model_path, e)
+            return
+        if kind != "pt":
+            self.error = f"Desteklenmeyen model biçimi: '{model_input}' (.pt, .onnx, .engine veya _openvino_model klasörü olmalı)"
+            logger.error("Unsupported model format: %s", model_path)
+            return
+        model_pt = model_path
 
         model_base = os.path.splitext(model_pt)[0]
         model_engine = f"{model_base}.engine"
@@ -203,12 +215,18 @@ class Detector:
             try:
                 # 3. Final fallback to PyTorch (.pt)
                 if not os.path.exists(model_pt):
+                    self.error = f"Model dosyası bulunamadı: {model_pt}"
                     logger.error("FATAL: AI Model file not found at %s", model_pt)
                     return
-                
+
                 self._model = YOLO(model_pt)
+                logger.warning(
+                    "Running on PyTorch (slower) because the OpenVINO/ONNX conversion "
+                    "failed. Convert manually: yolo export model=\"%s\" format=%s half=True",
+                    model_pt, export_format)
                 logger.info("Loaded PyTorch model: %s (Device: %s)", model_pt, device)
             except Exception as e2:
+                self.error = f"Model yüklenemedi ({os.path.basename(model_pt)}): {_short(e2)}"
                 logger.error("CRITICAL error loading model %s: %s", model_pt, e2)
 
     # ------------------------------------------------------------------

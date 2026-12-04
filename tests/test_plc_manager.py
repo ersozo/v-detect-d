@@ -225,6 +225,17 @@ def test_model_not_loaded_is_fault():
     assert faults == [("c1", True, plc_manager.FAULT_MODEL)]
 
 
+def test_model_fault_carries_reason():
+    pm, q, faults, _ = _fault_mgr()
+    _feed(pm, q, {"is_detected": False, "model_ok": False, "evaluated": False,
+                  "model_error": "Model dosyası bulunamadı: 'best'"})
+    t = pm._last_event_ts["c1"]
+    pm._evaluate(t)
+    pm._last_event_ts["c1"] = t + plc_manager.FAULT_HOLD_SECONDS
+    pm._evaluate(t + plc_manager.FAULT_HOLD_SECONDS)
+    assert faults == [("c1", True, f"{plc_manager.FAULT_MODEL}: Model dosyası bulunamadı: 'best'")]
+
+
 def test_unreadable_trigger_is_fault():
     cams = {"c1": dict(RULE_CAM["c1"])}
     pm, q, faults, _ = _fault_mgr(cams)

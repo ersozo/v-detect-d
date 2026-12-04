@@ -373,8 +373,10 @@ class PLCManager:
             return FAULT_NO_IMAGES if now - started > STARTUP_GRACE_SECONDS else None
         if now - ts > STALE_SECONDS:
             return FAULT_NO_IMAGES
-        if (self._last_event.get(camera_id) or {}).get("model_ok") is False:
-            return FAULT_MODEL
+        last = self._last_event.get(camera_id) or {}
+        if last.get("model_ok") is False:
+            detail = last.get("model_error")
+            return f"{FAULT_MODEL}: {detail}" if detail else FAULT_MODEL
         if rules_enabled(cam_cfg):
             gate = (cam_cfg.get("alarm_rules") or {}).get("gate") or {}
             if gate.get("mode") == "plc" and self._trigger_for(cam_cfg) is None:

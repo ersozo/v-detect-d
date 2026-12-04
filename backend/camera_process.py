@@ -416,6 +416,7 @@ class CameraProcess(multiprocessing.Process):
                     # collection, model failed to load) -> rules must not fire
                     "evaluated": (not is_collecting) and detector.is_ready(),
                     "model_ok": detector.is_ready(),
+                    "model_error": getattr(detector, "error", None),
                     "all_counts": dict(all_counts),
                     "zone_counts": {k: dict(v) for k, v in zone_counts.items()},
                     "names": class_label_cache,

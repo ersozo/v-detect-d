@@ -150,6 +150,17 @@ def test_camera_form_validation_and_rename(ui):
     assert "En az bir sınıf" in try_save(new)
     assert new.confidence_input.minimum() == pytest.approx(0.10)
 
+    # Custom model must exist; a name without extension is resolved
+    import backend.config as bcfg
+    new.detect_classes_input.setText("0")
+    new.custom_model_input.setText("yok_model")
+    assert "Özel model bulunamadı" in try_save(new)
+    (open(os.path.join(bcfg.MODELS_DIR, "var_model.pt"), "wb")).close()
+    new.custom_model_input.setText("var_model")
+    assert try_save(new) is None and new.result() == 1
+    saved = [c for c in ui.AppState.cameras.values() if c.get("name") == "Hat 9"][0]
+    assert saved["custom_model"] == "var_model"
+
     # Rename moves the capture folder
     cap_root = ui.AppState.process_mgr.img_path
     old_dir = os.path.join(cap_root, "Hat 1", "detections")

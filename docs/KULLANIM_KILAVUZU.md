@@ -92,7 +92,7 @@ Ayarların, görsellerin ve kayıtların tutulduğu klasör: **Windows** `%APPDA
 | Alan        | Açıklama                                                                                         |
 | ----------- | ------------------------------------------------------------------------------------------------ |
 | YOLO Model  | `n` en hızlı … `x` en hassas. Çok kamerada `n` veya `s` önerilir.                                  |
-| Özel Model  | Kendi eğittiğiniz model (`.pt`): `models` klasöründeki dosya adı veya tam dosya yolu               |
+| Özel Model  | Kendi eğittiğiniz model: `models` klasöründeki dosya adı (`best.pt`, uzantısız `best` de olur) veya tam yol. Dosya yoksa kayıt sırasında uyarı verilir. Ayrıntı aşağıda. |
 | Sınıf ID    | Tespit edilecek sınıflar, virgülle: ör. `0` veya `0,2,7`. Standart modelde: 0 insan, 1 bisiklet, 2 araba, 3 motosiklet, 5 otobüs, 7 kamyon. Özel modelde eğitimdeki sınıf sırası geçerlidir. |
 | Kare Atla   | `0` her kare; `N` → her N+1 karede bir tespit (işlemci yükünü azaltır)                              |
 | Güven       | 0,10–1,00. Düşük değer daha çok (ve daha çok hatalı) tespit, yüksek değer daha az tespit           |
@@ -100,6 +100,16 @@ Ayarların, görsellerin ve kayıtların tutulduğu klasör: **Windows** `%APPDA
 | Alarm Kuralı Ayarla | Kurallar ([Bölüm 5](#5-alarm-kuralları)); aktif kural sayısı butonda görünür               |
 
 > Bölge ve alarm kuralı için kameranın önce kaydedilmiş olması gerekir.
+
+**Özel model ve OpenVINO dönüşümü**
+
+- `.pt` modeli verildiğinde kamera ilk açılışta modeli OpenVINO'ya dönüştürür ve yanına `best_openvino_model`
+  klasörünü oluşturur (Linux paketinde `best.onnx`). Bu 1–2 dakika sürebilir; sonraki açılışlar hızlıdır.
+- Dönüşüm başarısız olursa model PyTorch ile (daha yavaş) çalışır; Log penceresinde uyarı ve elle dönüşüm komutu görünür.
+- Model hiç yüklenemezse kartta **⚠ Arıza** görünür; nedeni (ör. *Model dosyası bulunamadı*) ipucu ve olay listesinde yazar.
+- Elle dönüşüm (Python + ultralytics kurulu bir bilgisayarda):
+  `python scripts/prepare_models.py yol/best.pt` veya `yolo export model=best.pt format=openvino half=True`.
+  Ardından `best.pt` ve `best_openvino_model` klasörünü birlikte `models` klasörüne kopyalayın.
 
 **Görüntü Ayarları**
 

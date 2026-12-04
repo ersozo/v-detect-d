@@ -50,7 +50,7 @@ stubs, and Qt runs offscreen.
 
 | Target  | Command                                                         | Output                           |
 | ------- | --------------------------------------------------------------- | -------------------------------- |
-| Models  | `python scripts/prepare_models.py` (bundle models for offline installs) | `data/models/`           |
+| Models  | `python scripts/prepare_models.py [n s …] [path/best.pt]` (pre-export official or custom models) | `data/models/`           |
 | Windows | `python scripts/build.py` (PyInstaller + Inno Setup 6)          | `dist/VDetect/`, `Output/VDetect_Setup.exe` |
 | Linux   | `./scripts/build_appimage.sh` — see [BUILD_UBUNTU.md](BUILD_UBUNTU.md) | `V-Detect-<version>-x86_64.AppImage` |
 

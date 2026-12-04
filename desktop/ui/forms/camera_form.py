@@ -7,7 +7,8 @@ from PySide6.QtCore import Qt
 
 from desktop.ui.color_button import ColorButton
 from desktop.core.app_state import AppState
-from backend.config import new_id
+from backend.config import new_id, MODELS_DIR, BUNDLED_MODELS_DIR
+from backend.model_paths import model_kind, resolve_model
 from backend.models import CameraConfig
 from backend.process_manager import capture_folder_name
 from desktop.ui.forms.validation import format_validation_error
@@ -87,6 +88,12 @@ class CameraFormDialog(QDialog):
         self.model_size_combo = QComboBox()
         self.model_size_combo.addItems(["n", "s", "m", "l", "x"])
         self.custom_model_input = QLineEdit()
+        self.custom_model_input.setPlaceholderText("örn. best.pt (boş = YOLO Model)")
+        self.custom_model_input.setToolTip(
+            "Model klasöründeki dosya adı veya tam yol: best.pt, best_openvino_model, best.onnx.\n"
+            "Uzantı yazılmazsa .pt / _openvino_model sırayla aranır. .pt verilirse ilk açılışta\n"
+            "OpenVINO'ya otomatik dönüştürülür.\nModel klasörü: " + MODELS_DIR
+        )
         self.detect_classes_input = QLineEdit()
         self.detect_classes_input.setPlaceholderText("örn. 0,2,7")
         self.frame_skip_input = QSpinBox()
@@ -285,6 +292,21 @@ class CameraFormDialog(QDialog):
             if not self.password_input.text().strip():
                 raise ValueError("Kamera parolası boş olamaz.")
 
+            custom_model = self.custom_model_input.text().strip() or None
+            if custom_model:
+                found, exists = resolve_model(custom_model, MODELS_DIR, BUNDLED_MODELS_DIR)
+                if not exists:
+                    raise ValueError(
+                        f"Özel model bulunamadı: '{custom_model}'.\n\n"
+                        f"Model dosyasını (.pt) veya dönüştürülmüş klasörü "
+                        f"(_openvino_model) şu klasöre koyun ya da tam yolunu yazın:\n{MODELS_DIR}"
+                    )
+                if model_kind(found) is None:
+                    raise ValueError(
+                        f"Desteklenmeyen model biçimi: '{custom_model}'. "
+                        ".pt, .onnx, .engine dosyası veya _openvino_model klasörü olmalı."
+                    )
+
             ar = self.existing_data.get("alarm_rules") or {}
             rules_on = bool(ar.get("enabled") and ar.get("rules"))
             detect_classes = parse_class_ids(self.detect_classes_input.text(), allow_empty=rules_on)
@@ -312,7 +334,7 @@ class CameraFormDialog(QDialog):
                 "crop_h": self.crop_h_input.value(),
                 "alarm_color": self.alarm_color_btn.color(),
                 "detect_classes": detect_classes,
-                "custom_model": self.custom_model_input.text() or None,
+                "custom_model": custom_model,
                 "plc_outputs": [],
                 "roi": self.existing_data.get("roi", None),
                 "zones": self.existing_data.get("zones", None)
