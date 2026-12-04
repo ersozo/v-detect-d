@@ -88,7 +88,7 @@ class CameraFormDialog(QDialog):
         self.model_size_combo = QComboBox()
         self.model_size_combo.addItems(["n", "s", "m", "l", "x"])
         self.custom_model_input = QLineEdit()
-        self.custom_model_input.setPlaceholderText("örn. best.pt (boş = YOLO Model)")
+        self.custom_model_input.setPlaceholderText("örn. best.pt")
         self.custom_model_input.setToolTip(
             "Model klasöründeki dosya adı veya tam yol: best.pt, best_openvino_model, best.onnx.\n"
             "Uzantı yazılmazsa .pt / _openvino_model sırayla aranır. .pt verilirse ilk açılışta\n"
