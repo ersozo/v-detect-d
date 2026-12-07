@@ -227,8 +227,8 @@ def main() -> int:
             "name": "capture", "msg": msg, "levelno": level,
             "levelname": logging.getLevelName(level), "camera_id": "cam_1"}))
 
-    log("vdetect").info("Starting V-Detect Application v1.0.0")
-    cam_log(logging.INFO, "Process started (v1.0.0) – rtsp://admin:x@192.168.10.21:554/stream1")
+    log("vdetect").info("Starting V-Detect Application v2.0.0")
+    cam_log(logging.INFO, "Process started (v2.0.0) – rtsp://admin:x@192.168.10.21:554/stream1")
     cam_log(logging.INFO, "Loaded OpenVINO-compatible model: data/models/montaj_openvino_model (Format: openvino)")
     cam_log(logging.WARNING, "Failed to connect: rtsp://admin:x@192.168.10.21:554/stream1")
     cam_log(logging.INFO, "Reconnecting to rtsp://admin:x@192.168.10.21:554/stream1 ...")

@@ -113,7 +113,7 @@ echo "[*] Running linuxdeploy to generate AppImage..."
 
 # We set VERSION environment variable for linuxdeploy
 export VERSION=$(grep "VERSION =" backend/version.py | cut -d '"' -f 2 | head -n 1)
-if [ -z "$VERSION" ]; then VERSION="1.0.0"; fi
+if [ -z "$VERSION" ]; then VERSION="2.0.0"; fi
 
 ./linuxdeploy-x86_64.AppImage \
     --appdir "$APPDIR" \
