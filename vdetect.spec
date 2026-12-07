@@ -2,11 +2,19 @@
 import os
 import sys
 # More aggressive collection for OpenVINO frontends and plugins
-from PyInstaller.utils.hooks import collect_all, collect_submodules, collect_data_files, copy_metadata
+from PyInstaller.utils.hooks import (collect_all, collect_data_files, collect_dynamic_libs,
+                                     collect_submodules, copy_metadata)
 
 # Inference runs on OpenVINO / ONNX Runtime only. PyTorch and Ultralytics
 # are dev-only (model conversion) and must never end up in the bundle.
 datas, binaries, hiddenimports = collect_all("onnxruntime")
+
+# python-snap7 1.x/2.x loads snap7/lib/snap7.dll via ctypes at runtime, so
+# PyInstaller does not see it; bundle it where snap7 looks (next to the
+# package). 3.x is pure Python and has no library: then this adds nothing.
+binaries += collect_dynamic_libs("snap7")
+datas += collect_data_files("snap7")
+hiddenimports += collect_submodules("snap7")
 
 # OpenVINO is particularly tricky with plugins/frontends
 datas_ov, binaries_ov, hiddenimports_ov = collect_all("openvino")
