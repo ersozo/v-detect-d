@@ -21,6 +21,7 @@ from queue import Empty, Full
 
 import cv2
 import numpy as np
+from image_io import imwrite
 from translations import translate_label
 from zone_colors import hex_to_bgr, zone_color
 
@@ -283,6 +284,10 @@ class CameraProcess(multiprocessing.Process):
 
         log.info(f"Process started (v{VERSION}) – %s", self.rtsp_url)
 
+        # One camera per process: keep OpenCV single-threaded so N cameras do
+        # not each start a full thread pool (Ultralytics used to set this).
+        cv2.setNumThreads(0)
+
         capture = RTSPCapture(self.rtsp_url)
         model_path = self.custom_model if self.custom_model else self.model_size
         detector = Detector(model_path, self.confidence)
@@ -299,6 +304,8 @@ class CameraProcess(multiprocessing.Process):
         class_label_cache = _labels()
 
         os.makedirs(self.img_path, exist_ok=True)
+        # Log a failing save once, not every second
+        snapshot_failed = raw_failed = False
 
         if self.data_collection and self.data_collection.get("enabled"):
             self._start_new_session()
@@ -428,16 +435,17 @@ class CameraProcess(multiprocessing.Process):
             snapshot_trigger = self.external_alarm if self.rules_mode else detection_active
             if snapshot_trigger and should_detect and now - last_save_ts >= 1.0:
                 last_save_ts = now
+                date_str = datetime.fromtimestamp(now).strftime("%y.%m.%d")
+                save_dir = os.path.join(self.img_path, "detections", date_str)
+                snap_path = os.path.join(save_dir, f"{int(now)}.jpg")
                 try:
-                    date_str = datetime.fromtimestamp(now).strftime("%y.%m.%d")
-                    save_dir = os.path.join(self.img_path, "detections", date_str)
                     os.makedirs(save_dir, exist_ok=True)
-                    cv2.imwrite(
-                        os.path.join(save_dir, f"{int(now)}.jpg"),
-                        display,
-                    )
-                except Exception:
-                    pass
+                    saved = imwrite(snap_path, display)
+                except OSError:
+                    saved = False
+                if not saved and not snapshot_failed:
+                    log.error("Could not save detection snapshot: %s", snap_path)
+                snapshot_failed = not saved
 
             if self.data_collection and self.data_collection.get("enabled") and self.current_session_dir:
                 mode = self.data_collection.get("mode", "frames")
@@ -450,13 +458,11 @@ class CameraProcess(multiprocessing.Process):
 
                     interval = self.data_collection.get("interval", 5)
                     if frame_count % interval == 0:
-                        try:
-                            ts_ms = int(time.time() * 1000)
-                            cv2.imwrite(
-                                os.path.join(self.current_session_dir, f"raw_{ts_ms}.jpg"),
-                                frame,
-                            )
-                        except Exception: pass
+                        ts_ms = int(time.time() * 1000)
+                        raw_path = os.path.join(self.current_session_dir, f"raw_{ts_ms}.jpg")
+                        if not imwrite(raw_path, frame) and not raw_failed:
+                            log.error("Could not save data collection frame: %s", raw_path)
+                            raw_failed = True
 
                 elif mode == "video":
                     if self.video_writer is None:

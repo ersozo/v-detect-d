@@ -92,6 +92,7 @@ a = Analysis(
         'backend.alarm_rules',
         'backend.snapshots',
         'backend.model_paths',
+        'backend.image_io',
         # backend modules are also imported by their top-level names
         # (backend/ is on sys.path), e.g. inside the camera subprocess
         'desktop.autostart',
@@ -99,7 +100,7 @@ a = Analysis(
         'backend.logging_setup', 'logging_setup',
         'alarm_rules', 'snapshots', 'camera_process', 'capture', 'detector',
         'config', 'models', 'plc_client', 'plc_manager', 'process_manager',
-        'event_store', 'translations', 'version', 'model_paths',
+        'event_store', 'translations', 'version', 'model_paths', 'image_io',
         'unittest',
     ],
     hookspath=[],
