@@ -314,7 +314,10 @@ converts models.
 
 ### Windows
 `python scripts/build.py` → PyInstaller (`vdetect.spec`) → `dist/VDetect`, then Inno Setup (`vdetect_installer.iss`) with
-the version from `backend/version.py` → `Output/VDetect_Setup.exe` (if Inno Setup 6 is installed).
+the version from `backend/version.py` → `Output/VDetect_Setup.exe`. ISCC.exe is looked up via the `ISCC` env var, PATH,
+the registry, Program Files and `%LOCALAPPDATA%\Programs` (per-user install); an old installer is deleted first, and the
+script fails if the installer could not be built. Ship `Output/VDetect_Setup.exe`, never `dist/VDetect/VDetect.exe` alone
+(it needs the `_internal` folder next to it).
 
 ### Linux (Ubuntu)
 `./scripts/build_appimage.sh` → PyInstaller + linuxdeploy → `V-Detect-<version>-x86_64.AppImage` (see BUILD_UBUNTU.md).
