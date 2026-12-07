@@ -10,3 +10,5 @@
 - [DONE] move roi selection button from camera widget to AI settings sub panel in camera settings
 - [DONE] rename detection folder name from id_name to name
 - [DONE] remove legacy code and files for pure desktop app
+- python-snap7 3.x (pure Python, no snap7.dll): pin one version on all machines, field-test with a real PLC on a separate branch after 2.0 is merged (Windows has 1.x/2.x, Mac 3.7)
+- data collection video mode: cv2.VideoWriter may fail on Windows paths with Turkish characters (pre-existing)
