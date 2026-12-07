@@ -83,7 +83,7 @@ RTSPCapture.read()          newest frame not returned before (waits ≤ 5 s,
   │                         fast loop = every frame once (real-time recordings)
   ├─► Data collection active? → save raw frame / video, AI paused
   ▼
-Detector.detect()           YOLO (TensorRT → OpenVINO/ONNX → PyTorch fallback)
+Detector.detect()           YOLO on OpenVINO / ONNX Runtime (exported models, no torch)
   │                         on the bounding box of all zones (or ROI / full frame)
   ▼
 Zone assignment             a detection counts in EVERY zone containing its centre
@@ -198,9 +198,13 @@ original file is preserved as `*.invalid-<timestamp>` for manual recovery.
 
 ## Model Loading (`detector.py`)
 
-Order: TensorRT engine (CUDA) → OpenVINO (Windows/dev) or ONNX (frozen Linux) → PyTorch. Exports run once per model under a
-cross-process lock file; a completion marker (`.export_complete`) lets interrupted exports be detected and redone. Frozen
-builds never export inside the read-only bundle.
+Only exported models are loaded: `*_openvino_model` (OpenVINO) or `.onnx` (ONNX Runtime, CPU). `model_paths.py` maps the
+camera setting to candidates (size `n` → `yolo26n_*`, `best` / legacy `best.pt` → `best_openvino_model`, `best.onnx`;
+user folder before bundled; frozen Linux/macOS prefer ONNX) and skips incomplete exports; the detector tries them in
+order. A `.pt` without an export is reported with the conversion command. Pre/post-processing mirrors Ultralytics
+(centred letterbox, pad 114, class-aware NMS at IoU 0.5 for raw `[1, 4+nc, N]` outputs, `[1, N, 6]` for end-to-end
+exports); `tests/test_detector.py` compares the boxes against Ultralytics when it is installed. Conversion happens only in
+`scripts/prepare_models.py` (dev requirements).
 
 ---
 
@@ -286,8 +290,9 @@ Renaming a camera moves its capture folder (never merges into an existing one); 
 - **Storage**: SQLite3 (stdlib)
 - **Tests**: pytest
 
-PyTorch publishes no macOS Intel wheels after 2.2.2; `requirements.txt` pins torch 2.2.2 / torchvision 0.17.2 / numpy<2 on
-macOS x86_64 only (development). Windows, Linux and Apple Silicon use current versions.
+`requirements.txt` is the runtime set (no PyTorch / Ultralytics); `requirements-dev.txt` adds model conversion, build and
+test tools. PyTorch publishes no macOS Intel wheels after 2.2.2; `requirements-dev.txt` pins torch 2.2.2 / torchvision
+0.17.2 / numpy<2 on macOS x86_64 only.
 
 ---
 
@@ -296,16 +301,16 @@ macOS x86_64 only (development). Windows, Linux and Apple Silicon use current ve
 The multiprocess architecture scales with CPU cores.
 - **Minimum**: 4 cores (2–4 cameras)
 - **Recommended**: 8+ cores (8+ cameras)
-- **Acceleration**: Intel CPU with OpenVINO support recommended; CUDA GPUs use TensorRT when available.
+- **Acceleration**: Intel CPU with OpenVINO support recommended (CPU inference; no CUDA path).
 
 ---
 
 ## Deployment & Packaging
 
 ### Models
-`data/` is not in git. For offline targets run `python scripts/prepare_models.py [n s ...]` on the build machine (same OS as
-the target) so the exported models are bundled. Without it the app downloads and exports `yolo26n` on first start
-(needs internet; restrictive corporate networks may block the download — then copy `yolo26n.pt` into `data/models` manually).
+`data/` is not in git. Run `python scripts/prepare_models.py [n s ...]` on the build machine before packaging; the spec
+refuses to build without exported models, and bundles only the exports (not the `.pt` files). The app never downloads or
+converts models.
 
 ### Windows
 `python scripts/build.py` → PyInstaller (`vdetect.spec`) → `dist/VDetect`, then Inno Setup (`vdetect_installer.iss`) with
@@ -325,7 +330,7 @@ using the executable's real path (`--remove-autostart` undoes it). In developmen
 ```bash
 python -m venv .venv
 # Windows: .venv\Scripts\activate      Linux/macOS: source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 
 pytest                      # test suite
 python desktop/main.py      # run the application

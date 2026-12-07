@@ -28,7 +28,8 @@ git clone https://github.com/ersozo/v-detect-d.git
 cd v-detect-d
 python -m venv .venv
 # Windows: .venv\Scripts\activate      Linux/macOS: source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt   # runtime + model conversion, build, tests
+python scripts/prepare_models.py      # export yolo26n (the app loads only exported models)
 
 python desktop/main.py              # add --fullscreen for kiosk mode
 ```
@@ -50,7 +51,7 @@ stubs, and Qt runs offscreen.
 
 | Target  | Command                                                         | Output                           |
 | ------- | --------------------------------------------------------------- | -------------------------------- |
-| Models  | `python scripts/prepare_models.py [n s …] [path/best.pt]` (pre-export official or custom models) | `data/models/`           |
+| Models  | `python scripts/prepare_models.py [n s …] [path/best.pt]` (convert official or custom .pt models; the app has no PyTorch) | `data/models/`           |
 | Windows | `python scripts/build.py` (PyInstaller + Inno Setup 6)          | `dist/VDetect/`, `Output/VDetect_Setup.exe` |
 | Linux   | `./scripts/build_appimage.sh` — see [BUILD_UBUNTU.md](BUILD_UBUNTU.md) | `V-Detect-<version>-x86_64.AppImage` |
 
@@ -77,5 +78,6 @@ docs/       user manual and screenshots
 
 ## Notes
 
-- Intel Macs can only install PyTorch 2.2.2; `requirements.txt` pins it there automatically (development only).
+- The app runs exported models only (OpenVINO / ONNX Runtime). PyTorch and Ultralytics are in `requirements-dev.txt` for
+  model conversion and are never bundled. Intel Macs can only install PyTorch 2.2.2; `requirements-dev.txt` pins it there.
 - Camera passwords are stored in plain text in `cameras_db.json`; protect the data folder with OS permissions.

@@ -28,10 +28,9 @@ operatör / bakım personeli içindir.
 
 İlk açılışta:
 
-- Kurulum paketinde model yoksa `yolo26n` modeli internetten indirilir ve dönüştürülür. Bu birkaç dakika
-  sürebilir; bu sırada kamera kartında geçici olarak **⚠ Arıza** görülebilir, dönüşüm bitince kendiliğinden kalkar.
-- Kurumsal ağ indirmeyi engellerse `yolo26n.pt` dosyasını başka bir yerden indirip veri klasöründeki `models`
-  klasörüne kopyalayın (bkz. [Bölüm 12](#12-veri-klasörü-ve-yedekleme)).
+- `yolo26n` modeli kurulum paketiyle gelir; internet bağlantısı gerekmez.
+- Diğer boyutlar (`s`, `m` …) veya özel modeller dönüştürülmüş olarak veri klasöründeki `models` klasörüne
+  kopyalanır (bkz. [Özel model](#3-kamera-ekleme-ve-düzenleme) ve [Bölüm 12](#12-veri-klasörü-ve-yedekleme)).
 
 Ayarların, görsellerin ve kayıtların tutulduğu klasör: **Windows** `%APPDATA%\VDetect`,
 **Linux** `~/.local/share/v-detect`.
@@ -92,7 +91,7 @@ Ayarların, görsellerin ve kayıtların tutulduğu klasör: **Windows** `%APPDA
 | Alan        | Açıklama                                                                                         |
 | ----------- | ------------------------------------------------------------------------------------------------ |
 | YOLO Model  | `n` en hızlı … `x` en hassas. Çok kamerada `n` veya `s` önerilir.                                  |
-| Özel Model  | Kendi eğittiğiniz model: `models` klasöründeki dosya adı (`best.pt`, uzantısız `best` de olur) veya tam yol. Dosya yoksa kayıt sırasında uyarı verilir. Ayrıntı aşağıda. |
+| Özel Model  | Kendi eğittiğiniz, dönüştürülmüş model: `models` klasöründeki ad (`best`, `best_openvino_model` veya `best.onnx`) ya da tam yol. Model yoksa kayıt sırasında uyarı verilir. Ayrıntı aşağıda. |
 | Sınıf ID    | Tespit edilecek sınıflar, virgülle: ör. `0` veya `0,2,7`. Standart modelde: 0 insan, 1 bisiklet, 2 araba, 3 motosiklet, 5 otobüs, 7 kamyon. Özel modelde eğitimdeki sınıf sırası geçerlidir. |
 | Kare Atla   | `0` her kare; `N` → her N+1 karede bir tespit (işlemci yükünü azaltır)                              |
 | Güven       | 0,10–1,00. Düşük değer daha çok (ve daha çok hatalı) tespit, yüksek değer daha az tespit           |
@@ -103,13 +102,14 @@ Ayarların, görsellerin ve kayıtların tutulduğu klasör: **Windows** `%APPDA
 
 **Özel model ve OpenVINO dönüşümü**
 
-- `.pt` modeli verildiğinde kamera ilk açılışta modeli OpenVINO'ya dönüştürür ve yanına `best_openvino_model`
-  klasörünü oluşturur (Linux paketinde `best.onnx`). Bu 1–2 dakika sürebilir; sonraki açılışlar hızlıdır.
-- Dönüşüm başarısız olursa model PyTorch ile (daha yavaş) çalışır; Log penceresinde uyarı ve elle dönüşüm komutu görünür.
-- Model hiç yüklenemezse kartta **⚠ Arıza** görünür; nedeni (ör. *Model dosyası bulunamadı*) ipucu ve olay listesinde yazar.
-- Elle dönüşüm (Python + ultralytics kurulu bir bilgisayarda):
-  `python scripts/prepare_models.py yol/best.pt` veya `yolo export model=best.pt format=openvino half=True`.
-  Ardından `best.pt` ve `best_openvino_model` klasörünü birlikte `models` klasörüne kopyalayın.
+- Uygulama PyTorch (`.pt`) modellerini doğrudan yüklemez; model önce OpenVINO'ya (Windows) veya ONNX'e (Linux)
+  dönüştürülür. Dönüşüm, geliştirme ortamı kurulu bir bilgisayarda yapılır:
+  `python scripts/prepare_models.py yol/best.pt` (her iki biçim için `--format both`).
+- Oluşan `best_openvino_model` klasörünü (veya `best.onnx` dosyasını) `models` klasörüne kopyalayın ve Özel Model
+  alanına `best` yazın. `.pt` dosyasının hedef bilgisayarda olması gerekmez.
+- Eski sürümde `best.pt` yazılmış kameralar, yanında dönüştürülmüş model varsa değişiklik yapmadan çalışmaya devam eder.
+- Yalnızca `.pt` varsa kayıt sırasında (ve kartta **⚠ Arıza** olarak) dönüştürme komutu gösterilir.
+- Model hiç yüklenemezse kartta **⚠ Arıza** görünür; nedeni ipucu ve olay listesinde yazar.
 
 **Görüntü Ayarları**
 
@@ -297,7 +297,7 @@ PLC bağlantısı ve hatalar.
 Komut satırında bir kez çalıştırın:
 
 - **Windows**: `"C:\Program Files\V-Detect\VDetect.exe" --install-autostart`
-- **Linux**: `./V-Detect-1.0.0-x86_64.AppImage --install-autostart`
+- **Linux**: `./V-Detect-2.0.0-x86_64.AppImage --install-autostart`
 
 Sonraki oturum açılışlarında V-Detect tam ekran başlar. Kaldırmak için aynı komutu `--remove-autostart` ile
 çalıştırın. Linux'ta AppImage dosyasını taşırsanız komutu yeniden çalıştırın.
@@ -311,7 +311,7 @@ Sonraki oturum açılışlarında V-Detect tam ekran başlar. Kaldırmak için a
 | Belirti                                   | Olası neden / çözüm                                                                                   |
 | ----------------------------------------- | ----------------------------------------------------------------------------------------------------- |
 | Görüntü yok, Log'da `Failed to connect`   | IP, port, kullanıcı/parola veya RTSP yolu yanlış; kamera ağda erişilebilir mi? (VLC ile `rtsp://…` deneyin) |
-| ⚠ Arıza: Model yüklenemedi                | İnternet yok / indirme engelli → `yolo26n.pt` dosyasını `models` klasörüne kopyalayın                   |
+| ⚠ Arıza: Model yüklenemedi                | Seçilen boyut / özel model dönüştürülmüş olarak `models` klasöründe yok → `prepare_models.py` ile dönüştürüp kopyalayın |
 | `PLC: offline`                            | PLC IP / rack / slot; PLC'de PUT/GET erişimine izin verilmiş mi (S7-1200/1500); DB "optimized access" kapalı mı |
 | Alarm hiç oluşmuyor                       | Sınıf ID doğru mu? Değerlendirme koşulu kapalı mı (ana parça görünmüyor / tetik 0)? Canlı sütununa bakın |
 | Hat boşken alarm                          | Değerlendirme koşulunu *Ana parça bölgede görüldüğünde* veya *PLC tetik biti* yapın                    |

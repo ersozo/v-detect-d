@@ -155,7 +155,14 @@ def test_camera_form_validation_and_rename(ui):
     new.detect_classes_input.setText("0")
     new.custom_model_input.setText("yok_model")
     assert "Özel model bulunamadı" in try_save(new)
+    # A bare .pt is refused with conversion instructions
     (open(os.path.join(bcfg.MODELS_DIR, "var_model.pt"), "wb")).close()
+    new.custom_model_input.setText("var_model.pt")
+    msg = try_save(new)
+    assert "PyTorch" in msg and "prepare_models.py var_model.pt" in msg
+    # ...and accepted once its export sits next to it
+    with open(os.path.join(bcfg.MODELS_DIR, "var_model.onnx"), "wb") as f:
+        f.write(b"x")
     new.custom_model_input.setText("var_model")
     assert try_save(new) is None and new.result() == 1
     saved = [c for c in ui.AppState.cameras.values() if c.get("name") == "Hat 9"][0]

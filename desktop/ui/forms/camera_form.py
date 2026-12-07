@@ -8,7 +8,7 @@ from PySide6.QtCore import Qt
 from desktop.ui.color_button import ColorButton
 from desktop.core.app_state import AppState
 from backend.config import new_id, MODELS_DIR, BUNDLED_MODELS_DIR
-from backend.model_paths import model_kind, resolve_model
+from backend.model_paths import missing_model_message, resolve_model
 from backend.models import CameraConfig
 from backend.process_manager import capture_folder_name
 from desktop.ui.forms.validation import format_validation_error
@@ -88,11 +88,12 @@ class CameraFormDialog(QDialog):
         self.model_size_combo = QComboBox()
         self.model_size_combo.addItems(["n", "s", "m", "l", "x"])
         self.custom_model_input = QLineEdit()
-        self.custom_model_input.setPlaceholderText("örn. best.pt")
+        self.custom_model_input.setPlaceholderText("örn. best")
         self.custom_model_input.setToolTip(
-            "Model klasöründeki dosya adı veya tam yol: best.pt, best_openvino_model, best.onnx.\n"
-            "Uzantı yazılmazsa .pt / _openvino_model sırayla aranır. .pt verilirse ilk açılışta\n"
-            "OpenVINO'ya otomatik dönüştürülür.\nModel klasörü: " + MODELS_DIR
+            "Dönüştürülmüş model: model klasöründeki ad veya tam yol.\n"
+            "best_openvino_model klasörü veya best.onnx dosyası; uzantısız 'best' ikisini de bulur.\n"
+            "PyTorch .pt dosyaları doğrudan yüklenmez, önce scripts/prepare_models.py ile dönüştürün.\n"
+            "Model klasörü: " + MODELS_DIR
         )
         self.detect_classes_input = QLineEdit()
         self.detect_classes_input.setPlaceholderText("örn. 0,2,7")
@@ -294,17 +295,11 @@ class CameraFormDialog(QDialog):
 
             custom_model = self.custom_model_input.text().strip() or None
             if custom_model:
-                found, exists = resolve_model(custom_model, MODELS_DIR, BUNDLED_MODELS_DIR)
+                _, exists = resolve_model(custom_model, MODELS_DIR, BUNDLED_MODELS_DIR)
                 if not exists:
                     raise ValueError(
-                        f"Özel model bulunamadı: '{custom_model}'.\n\n"
-                        f"Model dosyasını (.pt) veya dönüştürülmüş klasörü "
-                        f"(_openvino_model) şu klasöre koyun ya da tam yolunu yazın:\n{MODELS_DIR}"
-                    )
-                if model_kind(found) is None:
-                    raise ValueError(
-                        f"Desteklenmeyen model biçimi: '{custom_model}'. "
-                        ".pt, .onnx, .engine dosyası veya _openvino_model klasörü olmalı."
+                        "Özel model bulunamadı.\n\n"
+                        + missing_model_message(custom_model, MODELS_DIR, BUNDLED_MODELS_DIR)
                     )
 
             ar = self.existing_data.get("alarm_rules") or {}

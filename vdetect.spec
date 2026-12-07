@@ -4,20 +4,9 @@ import sys
 # More aggressive collection for OpenVINO frontends and plugins
 from PyInstaller.utils.hooks import collect_all, collect_submodules, collect_data_files, copy_metadata
 
-datas, binaries, hiddenimports = collect_all("torch")
-
-# ONNX for model export
-datas_o, binaries_o, hiddenimports_o = collect_all("onnx")
-datas_ort, binaries_ort, hiddenimports_ort = collect_all("onnxruntime")
-datas += datas_o + datas_ort
-binaries += binaries_o + binaries_ort
-hiddenimports += hiddenimports_o + hiddenimports_ort
-
-# Ultralytics needs many submodules and data
-datas_u, binaries_u, hiddenimports_u = collect_all("ultralytics")
-datas += datas_u
-binaries += binaries_u
-hiddenimports += hiddenimports_u + collect_submodules("ultralytics")
+# Inference runs on OpenVINO / ONNX Runtime only. PyTorch and Ultralytics
+# are dev-only (model conversion) and must never end up in the bundle.
+datas, binaries, hiddenimports = collect_all("onnxruntime")
 
 # OpenVINO is particularly tricky with plugins/frontends
 datas_ov, binaries_ov, hiddenimports_ov = collect_all("openvino")
@@ -57,16 +46,21 @@ project_root = os.getcwd()
 backend_dir = os.path.join(project_root, 'backend')
 desktop_dir = os.path.join(project_root, 'desktop')
 
-# Pre-exported models (data/ is git-ignored, so a fresh clone has none).
-# Run `python scripts/prepare_models.py` before building to bundle them;
-# otherwise the app downloads/exports models on first start.
+# Exported models (data/ is git-ignored, so a fresh clone has none). The app
+# cannot download or convert models, so the build refuses to continue
+# without them: run `python scripts/prepare_models.py` first.
 models_dir = os.path.join(project_root, 'data', 'models')
+_exports = [f for f in (os.listdir(models_dir) if os.path.isdir(models_dir) else [])
+            if f.endswith(('_openvino_model', '.onnx'))]
+if not _exports:
+    raise SystemExit("ERROR: no exported models in data/models. "
+                     "Run 'python scripts/prepare_models.py' (dev requirements) first.")
+# Bundle only the exports, not the .pt sources
 model_datas = []
-if os.path.isdir(models_dir) and os.listdir(models_dir):
-    model_datas.append(('data/models', 'data/models'))
-else:
-    print("WARNING: data/models is empty -> no models bundled. "
-          "Run 'python scripts/prepare_models.py' first for offline installs.")
+for f in _exports:
+    src = os.path.join(models_dir, f)
+    # a folder's files go into a folder of the same name; a file into data/models
+    model_datas.append((src, os.path.join('data', 'models', f) if os.path.isdir(src) else os.path.join('data', 'models')))
 
 a = Analysis(
     [os.path.join(desktop_dir, 'main.py')],
@@ -80,8 +74,8 @@ a = Analysis(
         'PySide6.QtOpenGLWidgets',
         'PySide6.QtSvg',
         'cv2',
-        'ultralytics',
         'openvino',
+        'onnxruntime',
         'snap7',
         'pydantic',
         'backend.camera_process',
@@ -107,16 +101,22 @@ a = Analysis(
         'config', 'models', 'plc_client', 'plc_manager', 'process_manager',
         'event_store', 'translations', 'version', 'model_paths',
         'unittest',
-        'torch',
-        'torch.fx',
-        'torch.utils',
-        'torch.utils._config_module',
     ],
     hookspath=[],
     # ... (rest stays the same)
     hooksconfig={},
     runtime_hooks=[],
-    excludes=['tkinter'],
+    excludes=[
+        'tkinter',
+        # dev-only (model conversion); also keeps them out if installed
+        'torch', 'torchvision', 'ultralytics', 'onnx', 'onnxslim',
+        'matplotlib', 'polars', 'scipy', 'pandas', 'IPython',
+        # Qt modules the app does not use
+        'PySide6.QtWebEngineCore', 'PySide6.QtWebEngineWidgets', 'PySide6.QtWebEngineQuick',
+        'PySide6.QtQml', 'PySide6.QtQuick', 'PySide6.QtQuick3D', 'PySide6.Qt3DCore',
+        'PySide6.QtMultimedia', 'PySide6.QtPdf', 'PySide6.QtCharts', 'PySide6.QtDataVisualization',
+        'PySide6.QtBluetooth', 'PySide6.QtPositioning', 'PySide6.QtSensors', 'PySide6.QtDesigner',
+    ],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
     cipher=block_cipher,

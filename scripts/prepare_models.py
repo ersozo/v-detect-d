@@ -1,18 +1,20 @@
-"""Download and/or pre-export YOLO models so the app does not have to.
+"""Convert YOLO .pt models to the formats the app loads (OpenVINO / ONNX).
 
-Official sizes are downloaded into data/models; custom .pt files are
-exported next to the .pt file (they stay where they are):
+The app itself has no PyTorch, so every model must be converted here, on a
+development machine with the dev requirements installed
+(``pip install -r requirements-dev.txt``).  Official sizes are downloaded
+into data/models; custom .pt files are exported next to the .pt file:
 
     python scripts/prepare_models.py                 # yolo26n
     python scripts/prepare_models.py n s             # yolo26n + yolo26s
     python scripts/prepare_models.py path/to/best.pt # custom model
-    python scripts/prepare_models.py best.pt --format onnx
+    python scripts/prepare_models.py best.pt --format both
 
-Default format: OpenVINO on Windows / macOS (development), ONNX on Linux
-(the AppImage loads ONNX, see backend/detector.py).  Run on the same OS as
-the target machine.  Copy the .pt together with its *_openvino_model
-folder (or .onnx) into the app's model folder and enter "best.pt" in the
-camera's "Özel Model" field.
+Default format: OpenVINO on Windows, ONNX on Linux / macOS (what the frozen
+app prefers there, see backend/model_paths.py).  Copy the resulting
+``best_openvino_model`` folder (or ``best.onnx``) into the app's model
+folder and enter "best" in the camera's "Özel Model" field; the .pt file is
+not needed on the target machine.
 """
 
 import argparse
@@ -30,16 +32,28 @@ def _target(pt: str, fmt: str) -> str:
     return base + "_openvino_model" if fmt == "openvino" else base + ".onnx"
 
 
+def _mark_complete(target: str) -> None:
+    marker = os.path.join(target, ".export_complete") if os.path.isdir(target) else target + ".export_complete"
+    with open(marker, "w") as f:
+        f.write("ok\n")
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("models", nargs="*", default=["n"],
                     help="sizes (n s m l x) and/or paths to custom .pt files")
-    ap.add_argument("--format", choices=["openvino", "onnx"],
-                    default="onnx" if sys.platform.startswith("linux") else "openvino")
+    ap.add_argument("--format", choices=["openvino", "onnx", "both"],
+                    default="openvino" if sys.platform == "win32" else "onnx")
     args = ap.parse_args(argv)
 
-    from ultralytics import YOLO
-    from detector import _mark_complete, export_is_complete
+    try:
+        from ultralytics import YOLO
+    except ImportError:
+        print("ERROR: ultralytics is not installed. Run: pip install -r requirements-dev.txt")
+        return 1
+    from model_paths import is_usable
+
+    formats = ["openvino", "onnx"] if args.format == "both" else [args.format]
 
     failed = 0
     for item in args.models:
@@ -61,19 +75,20 @@ def main(argv: list[str]) -> int:
                 failed += 1
                 continue
 
-        target = _target(pt, args.format)
-        if export_is_complete(target):
-            print(f"{target}: already exported")
-            continue
-        print(f"Exporting {pt} -> {args.format} ...")
-        try:
-            YOLO(pt).export(format=args.format, half=True)
-        except Exception as e:
-            print(f"ERROR: export of {pt} failed: {e}")
-            failed += 1
-            continue
-        _mark_complete(target)
-        print(f"{target}: done")
+        for fmt in formats:
+            target = _target(pt, fmt)
+            if is_usable(target):
+                print(f"{target}: already exported")
+                continue
+            print(f"Exporting {pt} -> {fmt} ...")
+            try:
+                YOLO(pt).export(format=fmt, half=True)
+            except Exception as e:
+                print(f"ERROR: export of {pt} failed: {e}")
+                failed += 1
+                continue
+            _mark_complete(target)
+            print(f"{target}: done")
 
     if not failed:
         print("\nAll models ready.")

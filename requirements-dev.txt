@@ -1,0 +1,27 @@
+# Development machine: runtime + model conversion + build + tests.
+-r requirements.txt
+
+# Model conversion only (scripts/prepare_models.py): .pt -> OpenVINO / ONNX.
+# Never bundled into the app (vdetect.spec excludes them).
+ultralytics>=8.4.0
+# PyTorch stopped publishing macOS Intel (x86_64) wheels after 2.2.2, so
+# Intel Macs get the last available build. Windows, Linux and Apple Silicon
+# are unaffected.
+torch>=2.10.0; sys_platform != "darwin" or platform_machine != "x86_64"
+torchvision>=0.25.0; sys_platform != "darwin" or platform_machine != "x86_64"
+torch==2.2.2; sys_platform == "darwin" and platform_machine == "x86_64"
+torchvision==0.17.2; sys_platform == "darwin" and platform_machine == "x86_64"
+# torch 2.2.2 is built against NumPy 1.x
+numpy<2; sys_platform == "darwin" and platform_machine == "x86_64"
+onnx>=1.15.0
+onnxslim>=0.1.30
+
+# Build tools
+pyinstaller>=6.4.0
+
+# Docs: scripts/build_manual_pdf.py (Markdown -> PDF user manual)
+markdown>=3.5
+
+# Testing
+pytest>=8.0.0
+httpx>=0.27.0

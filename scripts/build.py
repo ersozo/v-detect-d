@@ -44,7 +44,7 @@ def main() -> int:
         subprocess.check_call(cmd)
     except (subprocess.CalledProcessError, OSError) as e:
         print(f"\nError building with PyInstaller: {e}")
-        print("Is PyInstaller installed in this environment? (pip install -r requirements.txt)")
+        print("Is PyInstaller installed in this environment? (pip install -r requirements-dev.txt)")
         return 1
     print("\nPyInstaller build finished: dist/VDetect/")
 
