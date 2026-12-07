@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -55,6 +56,38 @@ def iscc_candidates(env=os.environ) -> list[str]:
 
 def find_iscc(env=os.environ) -> str | None:
     return next((p for p in iscc_candidates(env) if os.path.isfile(p)), None)
+
+
+# Antivirus scanners lock the freshly written setup.exe while ISCC stamps its
+# icon / version resources; the error is transient, so retry a few times.
+AV_LOCK_MARKERS = ("EndUpdateResource", "BeginUpdateResource", "UpdateResource failed")
+ISCC_ATTEMPTS = 4
+ISCC_RETRY_DELAY_S = 10
+
+
+def run_iscc(cmd: list[str], attempts: int = ISCC_ATTEMPTS, delay: float = ISCC_RETRY_DELAY_S,
+             run=subprocess.run, sleep=time.sleep) -> bool:
+    """Run ISCC, retrying only on the antivirus resource-lock error."""
+    for attempt in range(1, attempts + 1):
+        try:
+            proc = run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+        except OSError as e:
+            print(f"Error starting ISCC: {e}")
+            return False
+        print(proc.stdout, end="")
+        if proc.returncode == 0:
+            return True
+        if not any(m in proc.stdout for m in AV_LOCK_MARKERS):
+            print(f"Error building installer (ISCC exit code {proc.returncode})")
+            return False
+        if attempt < attempts:
+            print(f"\nAntivirus locked the installer file (attempt {attempt}/{attempts}); "
+                  f"retrying in {delay:.0f} s...")
+            sleep(delay)
+    print("\nInstaller could not be written: antivirus keeps locking Output\\VDetect_Setup.exe.")
+    print("Ask IT to exclude this project's Output folder from scanning, then run again:")
+    print("  " + " ".join(f'"{a}"' if " " in a else a for a in cmd))
+    return False
 
 
 def read_version() -> str:
@@ -105,10 +138,7 @@ def main() -> int:
 
     iscc_cmd[0] = iscc
     print("\nBuilding installer:", " ".join(iscc_cmd))
-    try:
-        subprocess.check_call(iscc_cmd)
-    except (subprocess.CalledProcessError, OSError) as e:
-        print(f"Error building installer: {e}")
+    if not run_iscc(iscc_cmd):
         return 1
     if not os.path.isfile(INSTALLER):
         print(f"Error: ISCC finished but {INSTALLER} was not created")
