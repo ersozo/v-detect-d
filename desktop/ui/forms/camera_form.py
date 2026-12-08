@@ -50,6 +50,10 @@ class CameraFormDialog(QDialog):
         self.password_input.setEchoMode(QLineEdit.Password)
         self.stream_path_input = QLineEdit()
         self.enabled_check = QCheckBox("Kamera Aktif")
+        # Keep names / IPs readable when the AI column widens
+        for w in (self.name_input, self.ip_input, self.username_input, self.password_input,
+                  self.stream_path_input):
+            w.setMinimumWidth(150)
         self.enabled_check.setChecked(True)
 
         conn_layout.addWidget(QLabel("Adı:"), 0, 0)
@@ -92,7 +96,7 @@ class CameraFormDialog(QDialog):
         ai_layout.addWidget(self.model_size_combo, 0, 1)
         ai_layout.addWidget(QLabel("Özel Model:"), 1, 0)
         ai_layout.addWidget(self.custom_model_input, 1, 1)
-        ai_layout.addWidget(QLabel("Sınıflar:"), 2, 0, Qt.AlignTop)
+        ai_layout.addWidget(QLabel("Sınıflar:"), 2, 0)
         ai_layout.addWidget(self.class_selector, 2, 1)
         # The class list follows the model chosen above
         self.model_size_combo.currentTextChanged.connect(self.refresh_class_names)
