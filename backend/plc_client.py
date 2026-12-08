@@ -13,6 +13,18 @@ except ImportError:
     SNAP7_AVAILABLE = False
 
 
+def snap7_version() -> str | None:
+    """Installed python-snap7 version (for the log), or None if missing."""
+    if not SNAP7_AVAILABLE:
+        return None
+    try:
+        from importlib.metadata import version
+
+        return version("python-snap7")
+    except Exception:
+        return getattr(snap7, "__version__", "unknown")
+
+
 class LifeBit:
     """Toggles a boolean each cycle to signal the PLC that the system is alive."""
 
@@ -34,7 +46,7 @@ def connect_plc(config: dict):
     try:
         plc = snap7.client.Client()
         plc.connect(config["ip"], config["rack"], config["slot"])
-        logger.info("PLC connected: %s", config["ip"])
+        logger.info("PLC connected: %s (python-snap7 %s)", config["ip"], snap7_version())
         return plc
     except Exception as e:
         logger.error("PLC connection error: %s", e)

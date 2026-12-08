@@ -9,9 +9,10 @@ from PyInstaller.utils.hooks import (collect_all, collect_data_files, collect_dy
 # are dev-only (model conversion) and must never end up in the bundle.
 datas, binaries, hiddenimports = collect_all("onnxruntime")
 
-# python-snap7 1.x/2.x loads snap7/lib/snap7.dll via ctypes at runtime, so
-# PyInstaller does not see it; bundle it where snap7 looks (next to the
-# package). 3.x is pure Python and has no library: then this adds nothing.
+# python-snap7 3.x is pure Python (no snap7.dll). Collect all submodules
+# since some are imported lazily. Should an old 1.x/2.x be installed by
+# mistake, collect_dynamic_libs still bundles its DLL instead of shipping a
+# build whose PLC silently fails.
 binaries += collect_dynamic_libs("snap7")
 datas += collect_data_files("snap7")
 hiddenimports += collect_submodules("snap7")

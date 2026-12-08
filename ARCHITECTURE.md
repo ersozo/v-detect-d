@@ -257,7 +257,7 @@ scripts/
 ├── setup_startup.py        Dev wrapper for desktop/autostart.py
 └── vdetect.desktop         Desktop entry used inside the AppImage
 
-tests/                      pytest suite (no hardware: fake snap7, stub capture/detector, offscreen Qt)
+tests/                      pytest suite (no hardware: fake snap7 + real snap7 vs. its S7 server, stub capture/detector, offscreen Qt)
 
 docs/
 ├── KULLANIM_KILAVUZU.md    User manual (Turkish)
@@ -285,7 +285,7 @@ Renaming a camera moves its capture folder (never merges into an existing one); 
 - **UI**: PySide6, qasync
 - **AI**: Ultralytics (YOLO26), OpenVINO, ONNX / onnxruntime, PyTorch
 - **Computer vision**: OpenCV
-- **Industrial**: python-snap7 (Siemens S7)
+- **Industrial**: python-snap7 3.x, pinned (Siemens S7; pure Python, no snap7.dll)
 - **Validation**: pydantic v2
 - **Storage**: SQLite3 (stdlib)
 - **Tests**: pytest

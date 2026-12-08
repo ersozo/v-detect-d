@@ -45,7 +45,8 @@ pytest
 ```
 
 The suite runs without hardware: python-snap7 is replaced by an in-memory fake, camera capture and detector by
-stubs, and Qt runs offscreen.
+stubs, and Qt runs offscreen. `tests/test_plc_snap7_protocol.py` additionally drives the real python-snap7 3.x
+client against its built-in S7 server on localhost (skipped if python-snap7 3.x is not installed).
 
 ## Building
 
