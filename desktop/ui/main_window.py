@@ -15,6 +15,17 @@ from desktop.ui.forms.plc_form import PLCManagerDialog
 from backend.config import CAPTURES_DIR
 from backend.version import VERSION
 
+def header_button_style(bg: str, hover: str, pressed: str) -> str:
+    """Header button QSS; hover shades the background (the header is light,
+    so the card buttons' white hover border would not show)."""
+    return (
+        f"QPushButton {{ padding: 8px 16px; background-color: {bg}; color: white;"
+        f" border: 1px solid {bg}; border-radius: 4px; font-weight: bold; }}"
+        f"QPushButton:hover {{ background-color: {hover}; border: 1px solid {hover}; }}"
+        f"QPushButton:pressed {{ background-color: {pressed}; border: 1px solid {pressed}; }}"
+    )
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -46,10 +57,10 @@ class MainWindow(QMainWindow):
         self.plc_set_btn = QPushButton("PLC Ayarları")
         self.toggle_sidebar_btn = QPushButton("Rapor")
 
-        # Style buttons roughly matching original UI style
-        button_style_cam = "padding: 8px 16px; background-color: #3b82f6; color: white; border-radius: 4px; font-weight: bold;"
-        button_style_plc = "padding: 8px 16px; background-color: #777777; color: white; border-radius: 4px; font-weight: bold;"
-        button_style_panel = "padding: 8px 16px; background-color: #1F2937; color: white; border-radius: 4px; font-weight: bold;"
+        # Header buttons: colour + a hover/pressed shade, like the card buttons
+        button_style_cam = header_button_style("#3b82f6", "#2563eb", "#1d4ed8")
+        button_style_plc = header_button_style("#777777", "#5f5f5f", "#4b4b4b")
+        button_style_panel = header_button_style("#1F2937", "#374151", "#111827")
         self.add_cam_btn.setStyleSheet(button_style_cam)
         self.plc_set_btn.setStyleSheet(button_style_plc)
         self.toggle_sidebar_btn.setStyleSheet(button_style_panel)
