@@ -137,22 +137,22 @@ def test_camera_form_validation_and_rename(ui):
     new = CameraFormDialog()
     new.ip_input.setText("10.0.0.9")
     new.password_input.setText("x")
-    new.detect_classes_input.setText("0")
+    new.class_selector.raw_input.setText("0")
     new.name_input.setText("hat 1")                       # same folder as "Hat 1"
     assert "zaten var" in try_save(new)
     new.name_input.setText("Hat 9")
     new.ip_input.setText("10.0.0.9:554")
     assert "IP Adresi geçersiz" in try_save(new)
     new.ip_input.setText("10.0.0.9")
-    new.detect_classes_input.setText("insan")
+    new.class_selector.raw_input.setText("insan")
     assert "Sınıf ID geçersiz" in try_save(new)
-    new.detect_classes_input.setText("")
+    new.class_selector.raw_input.setText("")
     assert "En az bir sınıf" in try_save(new)
     assert new.confidence_input.minimum() == pytest.approx(0.10)
 
     # Custom model must exist; a name without extension is resolved
     import backend.config as bcfg
-    new.detect_classes_input.setText("0")
+    new.class_selector.raw_input.setText("0")
     new.custom_model_input.setText("yok_model")
     assert "Özel model bulunamadı" in try_save(new)
     # A bare .pt is refused with conversion instructions
@@ -244,3 +244,109 @@ def test_zone_editor_color_picker(ui, monkeypatch):
     saved = ui.load()["cam_1"]["zones"]
     assert [z["color"] for z in saved] == ["#EF4444", "#123ABC"]
     assert sent[-1]["cmd"] == "set_zones"
+
+
+def _fake_openvino_model(name: str, names: dict[int, str]) -> None:
+    """A model folder that resolves and has class names (not loadable)."""
+    import backend.config as bcfg
+    folder = os.path.join(bcfg.MODELS_DIR, f"{name}_openvino_model")
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, f"{name}.xml"), "w") as f:
+        f.write("<net/>")
+    with open(os.path.join(folder, f"{name}.bin"), "wb") as f:
+        f.write(b"\0")
+    with open(os.path.join(folder, "metadata.yaml"), "w", encoding="utf-8") as f:
+        f.write("names:\n" + "".join(f"  {k}: {v}\n" for k, v in names.items()))
+
+
+def test_camera_form_class_picker(ui, monkeypatch):
+    from desktop.ui.forms.camera_form import CameraFormDialog
+
+    _fake_openvino_model("parca", {0: "govde", 1: "vida", 2: "pul", 3: "person"})
+    asked = []
+    answer = [QMessageBox.No]
+    monkeypatch.setattr(QMessageBox, "question",
+                        staticmethod(lambda *a, **k: asked.append(a[2]) or answer[0]))
+
+    f = CameraFormDialog(camera_id="cam_1")
+    sel = f.class_selector
+    assert not sel.has_names and sel.raw_input.isVisibleTo(f)    # yolo26n not in the test dir
+    f.custom_model_input.setText("parca")
+    f.custom_model_input.editingFinished.emit()
+    assert sel.has_names and not sel.raw_input.isVisibleTo(f)
+    assert sel.selected() == [0]                                   # kept across the switch
+    assert sel.summary.text().startswith("govde")
+
+    picker = sel.make_picker()
+    picker.search.setText("İNSAN")                                 # Turkish name of 'person'
+    visible = [i.data(Qt.UserRole) for i in picker._items() if not i.isHidden()]
+    assert visible == [3]
+    picker.set_checked(3)
+    picker.set_checked(0, False)
+    picker.set_checked(2)
+    assert picker.selected() == [2, 3]
+    sel.set_selected(picker.selected())
+    assert sel.summary.text() == "pul, Insan"
+    assert "3 — Insan (person)" in sel.summary.toolTip()
+
+    f.save()                         # rules saved earlier use class 5, which 'parca' lacks
+    assert f.result() != 1 and "Alarm kuralları: ID:5" in asked[-1] and "Tespit" not in asked[-1]
+    answer[0] = QMessageBox.Yes
+    f.save()
+    assert f.result() == 1
+    answer[0] = QMessageBox.No
+    cam = ui.load()["cam_1"]
+    assert cam["detect_classes"] == [2, 3] and cam["custom_model"] == "parca"
+
+    # A saved ID the model lacks is shown, flagged and confirmed on save
+    f2 = CameraFormDialog(camera_id="cam_1")
+    f2.class_selector.set_selected([2, 9])
+    assert f2.class_selector.unknown() == [9] and f2.class_selector.hint.text() == "⚠ Modelde yok: ID:9"
+    assert "9 — ID:9 (modelde yok)" in [i.text() for i in f2.class_selector.make_picker()._items()]
+    f2.save()
+    assert "Tespit sınıfları: ID:9" in asked[-1] and f2.result() != 1
+    assert ui.load()["cam_1"]["detect_classes"] == [2, 3]
+    answer[0] = QMessageBox.Yes
+    f2.save()
+    assert f2.result() == 1 and ui.load()["cam_1"]["detect_classes"] == [2, 9]
+
+    # Model without readable names: back to typing IDs, selection kept
+    f3 = CameraFormDialog(camera_id="cam_1")
+    f3.custom_model_input.setText("")
+    f3.model_size_combo.setCurrentText("s")
+    assert not f3.class_selector.has_names and f3.class_selector.raw_input.text() == "2,9"
+
+
+def test_alarm_rules_class_names(ui, monkeypatch):
+    from desktop.ui.forms.alarm_rule_form import COL_CLASS, AlarmRuleDialog
+
+    _fake_openvino_model("parca", {0: "govde", 1: "vida", 2: "pul"})
+    asked = []
+    monkeypatch.setattr(QMessageBox, "question",
+                        staticmethod(lambda *a, **k: asked.append(a[2]) or QMessageBox.No))
+    d = AlarmRuleDialog(camera_id="cam_1", model_input="parca")
+    d.gate_combo.setCurrentIndex(d.gate_combo.findData("always"))
+    d.table.setRowCount(0)
+    d.add_row()
+    combo = d.table.cellWidget(0, COL_CLASS)
+    assert [combo.itemText(i) for i in range(combo.count())] == ["0 — govde", "1 — vida", "2 — pul"]
+    combo.setValue(1)
+    assert combo.value() == 1
+
+    d.enabled_check.setChecked(True)
+    combo.setValue(7)                                              # not in the model
+    assert combo.currentText() == "7 — ID:7 (modelde yok)" and combo.value() == 7
+    d.save()
+    assert "ID:7" in asked[-1] and d.result() != 1
+
+    combo.setValue(2)
+    d.save()
+    assert d.result() == 1 and ui.load()["cam_1"]["alarm_rules"]["rules"][0]["class_id"] == 2
+
+    # Without names the class cell is an editable ID field
+    d2 = AlarmRuleDialog(camera_id="cam_1", model_input="yok_model")
+    d2.add_row()
+    c2 = d2.table.cellWidget(0, COL_CLASS)
+    assert c2.isEditable()
+    c2.setValue(12)
+    assert c2.value() == 12

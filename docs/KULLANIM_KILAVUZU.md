@@ -92,7 +92,7 @@ Ayarların, görsellerin ve kayıtların tutulduğu klasör: **Windows** `%APPDA
 | ----------- | ------------------------------------------------------------------------------------------------ |
 | YOLO Model  | `n` en hızlı … `x` en hassas. Çok kamerada `n` veya `s` önerilir.                                  |
 | Özel Model  | Kendi eğittiğiniz, dönüştürülmüş model: `models` klasöründeki ad (`best`, `best_openvino_model` veya `best.onnx`) ya da tam yol. Model yoksa kayıt sırasında uyarı verilir. Ayrıntı aşağıda. |
-| Sınıf ID    | Tespit edilecek sınıflar, virgülle: ör. `0` veya `0,2,7`. Standart modelde: 0 insan, 1 bisiklet, 2 araba, 3 motosiklet, 5 otobüs, 7 kamyon. Özel modelde eğitimdeki sınıf sırası geçerlidir. |
+| Sınıflar    | Tespit edilecek sınıflar. **Seç…** ile seçili modelin sınıf listesi açılır (arama kutulu, işaretlemeli); liste YOLO Model / Özel Model değişince yenilenir. Modelde olmayan bir sınıf seçiliyse kırmızı **⚠ Modelde yok** uyarısı çıkar ve kaydederken onay istenir. Modelin sınıf isimleri okunamazsa (model bulunamadı, metadata yok) ID'ler virgülle girilir: ör. `0` veya `0,2,7`. |
 | Kare Atla   | `0` her kare; `N` → her N+1 karede bir tespit (işlemci yükünü azaltır)                              |
 | Güven       | 0,10–1,00. Düşük değer daha çok (ve daha çok hatalı) tespit, yüksek değer daha az tespit           |
 | Bölge Seç / Düzenle | Bölge editörü ([Bölüm 4](#4-bölge-çizimi))                                               |
@@ -160,7 +160,9 @@ Alarm kuralı ile alarmın ne zaman oluşacağını siz belirlersiniz: *"Bölged
 
 ![Alarm kuralı](images/alarm_kurali.png)
 
-**Kural** = `<Bölge>'de <Sınıf ID> sayısı <koşul> <Adet>`
+**Kural** = `<Bölge>'de <Sınıf> sayısı <koşul> <Adet>`
+
+Sınıf ve ana parça sınıfı, kameranın modelindeki isimlerden seçilir (`3 — vida` gibi). İsimler okunamazsa sınıf ID'si elle yazılır.
 
 | Koşul                 | Örnek kullanım                                         |
 | --------------------- | ------------------------------------------------------ |
@@ -313,7 +315,7 @@ Sonraki oturum açılışlarında V-Detect tam ekran başlar. Kaldırmak için a
 | Görüntü yok, Log'da `Failed to connect`   | IP, port, kullanıcı/parola veya RTSP yolu yanlış; kamera ağda erişilebilir mi? (VLC ile `rtsp://…` deneyin) |
 | ⚠ Arıza: Model yüklenemedi                | Seçilen boyut / özel model dönüştürülmüş olarak `models` klasöründe yok → `prepare_models.py` ile dönüştürüp kopyalayın |
 | `PLC: offline`                            | PLC IP / rack / slot; PLC'de PUT/GET erişimine izin verilmiş mi (S7-1200/1500); DB "optimized access" kapalı mı |
-| Alarm hiç oluşmuyor                       | Sınıf ID doğru mu? Değerlendirme koşulu kapalı mı (ana parça görünmüyor / tetik 0)? Canlı sütununa bakın |
+| Alarm hiç oluşmuyor                       | Doğru sınıf seçili mi (⚠ Modelde yok uyarısı var mı)? Değerlendirme koşulu kapalı mı (ana parça görünmüyor / tetik 0)? Canlı sütununa bakın |
 | Hat boşken alarm                          | Değerlendirme koşulunu *Ana parça bölgede görüldüğünde* veya *PLC tetik biti* yapın                    |
 | Alarm titriyor / yanlış alarm             | Kararlılık süresini artırın, Güven değerini yükseltin, bölgeyi daraltın                                |
 | Tespit kaçıyor                            | Güven değerini düşürün, daha büyük model (`s`/`m`) seçin, Kare Atla'yı 0 yapın                         |

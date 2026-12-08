@@ -8,28 +8,13 @@ from PySide6.QtCore import Qt
 from desktop.ui.color_button import ColorButton
 from desktop.core.app_state import AppState
 from backend.config import new_id, MODELS_DIR, BUNDLED_MODELS_DIR
+from backend.model_meta import read_class_names
 from backend.model_paths import missing_model_message, resolve_model
 from backend.models import CameraConfig
 from backend.process_manager import capture_folder_name
 from desktop.ui.forms.validation import format_validation_error
+from desktop.ui.class_picker import ClassSelector, parse_class_ids, unknown_ids  # noqa: F401 (parse_class_ids re-exported)
 
-
-def parse_class_ids(text: str, allow_empty: bool = False) -> list[int]:
-    """'0, 2,7' -> [0, 2, 7]; raises ValueError on invalid or (unless allowed) empty input."""
-    ids, bad = [], []
-    for tok in text.replace(";", ",").split(","):
-        tok = tok.strip()
-        if not tok:
-            continue
-        if tok.isdigit():
-            ids.append(int(tok))
-        else:
-            bad.append(tok)
-    if bad:
-        raise ValueError(f"Sınıf ID geçersiz: {', '.join(bad)} (örnek: 0,2,7)")
-    if not ids and not allow_empty:
-        raise ValueError("En az bir sınıf ID girilmeli (örnek: 0). Boş bırakılırsa hiçbir şey tespit edilmez.")
-    return sorted(set(ids))
 
 class CameraFormDialog(QDialog):
     def __init__(self, parent=None, camera_id=None):
@@ -95,8 +80,7 @@ class CameraFormDialog(QDialog):
             "PyTorch .pt dosyaları doğrudan yüklenmez, önce scripts/prepare_models.py ile dönüştürün.\n"
             "Model klasörü: " + MODELS_DIR
         )
-        self.detect_classes_input = QLineEdit()
-        self.detect_classes_input.setPlaceholderText("örn. 0,2,7")
+        self.class_selector = ClassSelector()
         self.frame_skip_input = QSpinBox()
         self.frame_skip_input.setRange(0, 100)
         self.confidence_input = QDoubleSpinBox()
@@ -108,8 +92,11 @@ class CameraFormDialog(QDialog):
         ai_layout.addWidget(self.model_size_combo, 0, 1)
         ai_layout.addWidget(QLabel("Özel Model:"), 1, 0)
         ai_layout.addWidget(self.custom_model_input, 1, 1)
-        ai_layout.addWidget(QLabel("Sınıf ID:"), 2, 0)
-        ai_layout.addWidget(self.detect_classes_input, 2, 1)
+        ai_layout.addWidget(QLabel("Sınıflar:"), 2, 0, Qt.AlignTop)
+        ai_layout.addWidget(self.class_selector, 2, 1)
+        # The class list follows the model chosen above
+        self.model_size_combo.currentTextChanged.connect(self.refresh_class_names)
+        self.custom_model_input.editingFinished.connect(self.refresh_class_names)
         ai_layout.addWidget(QLabel("Kare Atla:"), 3, 0)
         ai_layout.addWidget(self.frame_skip_input, 3, 1)
         ai_layout.addWidget(QLabel("Güven:"), 4, 0)
@@ -217,7 +204,8 @@ class CameraFormDialog(QDialog):
 
         self.model_size_combo.setCurrentText(d.get("model_size"))
         self.custom_model_input.setText(d.get("custom_model") or "")
-        self.detect_classes_input.setText(",".join(map(str, d.get("detect_classes"))))
+        self.class_selector.set_selected(d.get("detect_classes") or [])
+        self.refresh_class_names()
         self.frame_skip_input.setValue(int(d.get("frame_skip")))
         self.confidence_input.setValue(float(d.get("confidence")))
         self.blur_faces_checkbox.setChecked(bool(d.get("blur_faces")))
@@ -304,7 +292,9 @@ class CameraFormDialog(QDialog):
 
             ar = self.existing_data.get("alarm_rules") or {}
             rules_on = bool(ar.get("enabled") and ar.get("rules"))
-            detect_classes = parse_class_ids(self.detect_classes_input.text(), allow_empty=rules_on)
+            detect_classes = self.class_selector.selected(allow_empty=rules_on)
+            if not self.confirm_classes(detect_classes, ar):
+                return
 
             # Start from the existing record so fields not edited in this form
             # (e.g. data_collection) are preserved instead of reset to defaults.
@@ -400,6 +390,38 @@ class CameraFormDialog(QDialog):
         except Exception as e:
             QMessageBox.warning(self, "Geçersiz Değer", format_validation_error(e))
 
+    def model_input(self) -> str:
+        """The model setting as it would be saved: custom model, else YOLO size."""
+        return self.custom_model_input.text().strip() or self.model_size_combo.currentText()
+
+    def refresh_class_names(self):
+        self.class_selector.set_names(read_class_names(self.model_input(), MODELS_DIR, BUNDLED_MODELS_DIR))
+
+    def confirm_classes(self, detect_classes: list[int], alarm_rules: dict) -> bool:
+        """Ask before saving classes (or rules) the chosen model does not have."""
+        names = self.class_selector.names
+        lines = []
+        missing = unknown_ids(detect_classes, names)
+        if missing:
+            lines.append("Tespit sınıfları: " + ", ".join(f"ID:{c}" for c in missing))
+        if alarm_rules.get("enabled"):
+            used = [r.get("class_id") for r in alarm_rules.get("rules") or []]
+            gate = alarm_rules.get("gate") or {}
+            if gate.get("mode") == "anchor":
+                used.append(gate.get("class_id"))
+            missing_rules = unknown_ids([c for c in used if c is not None], names)
+            if missing_rules:
+                lines.append("Alarm kuralları: " + ", ".join(f"ID:{c}" for c in missing_rules))
+        if not lines:
+            return True
+        answer = QMessageBox.question(
+            self, "Sınıf modelde yok",
+            "Seçilen modelde olmayan sınıflar var; bunlar hiç tespit edilmez:\n\n"
+            + "\n".join(lines) + "\n\nYine de kaydedilsin mi?",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+        )
+        return answer == QMessageBox.Yes
+
     def update_roi_btn_text(self):
         d = self.existing_data
         has_roi = bool(d.get("roi"))
@@ -431,7 +453,7 @@ class CameraFormDialog(QDialog):
             QMessageBox.information(self, "Bilgi", "Alarm kuralı için önce kamerayı kaydedin.")
             return
         from desktop.ui.forms.alarm_rule_form import AlarmRuleDialog
-        dialog = AlarmRuleDialog(self, camera_id=self.camera_id)
+        dialog = AlarmRuleDialog(self, camera_id=self.camera_id, model_input=self.model_input())
         if dialog.exec() and self.camera_id in AppState.cameras:
             self.existing_data = AppState.cameras[self.camera_id]
             self.update_roi_btn_text()

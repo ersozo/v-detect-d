@@ -11,7 +11,6 @@ class-aware NMS for raw ``[1, 4+nc, N]`` outputs, or ``[1, N, 6]`` for
 end-to-end (NMS-free) exports.
 """
 
-import ast
 import logging
 import os
 import sys
@@ -21,6 +20,7 @@ import cv2
 import numpy as np
 
 from config import MODELS_DIR, BUNDLED_MODELS_DIR
+from model_meta import onnx_metadata, parse_metadata_yaml  # noqa: F401 (re-exported)
 from model_paths import missing_model_message, model_candidates, model_kind
 
 logger = logging.getLogger(__name__)
@@ -35,65 +35,6 @@ PAD_VALUE = 114
 def _short(e: Exception, limit: int = 160) -> str:
     msg = " ".join(str(e).split()) or type(e).__name__
     return msg if len(msg) <= limit else msg[: limit - 1] + "…"
-
-
-# ----------------------------------------------------------------------
-# Metadata (class names, input size)
-# ----------------------------------------------------------------------
-
-def _scalar(text: str):
-    text = text.strip()
-    if len(text) >= 2 and text[0] == text[-1] and text[0] in "'\"":
-        inner = text[1:-1]
-        return inner.replace("''", "'") if text[0] == "'" else inner
-    return text
-
-
-def parse_metadata_yaml(text: str) -> dict:
-    """Read 'names', 'imgsz' and 'end2end' from an Ultralytics metadata.yaml.
-
-    A tiny reader for the flat layout Ultralytics writes, so PyYAML is not
-    needed at runtime.
-    """
-    meta: dict = {}
-    section = None
-    for raw in text.splitlines():
-        if not raw.strip() or raw.lstrip().startswith("#"):
-            continue
-        indented = raw[0] in " \t-"
-        line = raw.strip()
-        if not indented:
-            key, _, value = line.partition(":")
-            section = key.strip()
-            value = value.strip()
-            if section == "end2end":
-                meta["end2end"] = value.lower() == "true"
-            elif section == "imgsz" and value.startswith("["):
-                meta["imgsz"] = [int(v) for v in value.strip("[]").split(",") if v.strip()]
-            elif section == "names" and value.startswith("{"):
-                meta["names"] = {int(k): str(v) for k, v in ast.literal_eval(value).items()}
-            continue
-        if section == "names":
-            key, _, value = line.partition(":")
-            if key.strip().isdigit():
-                meta.setdefault("names", {})[int(key)] = str(_scalar(value))
-        elif section == "imgsz" and line.startswith("-"):
-            meta.setdefault("imgsz", []).append(int(line[1:].strip()))
-    return meta
-
-
-def _onnx_metadata(custom: dict) -> dict:
-    meta: dict = {}
-    try:
-        if "names" in custom:
-            meta["names"] = {int(k): str(v) for k, v in ast.literal_eval(custom["names"]).items()}
-        if "imgsz" in custom:
-            meta["imgsz"] = [int(v) for v in ast.literal_eval(custom["imgsz"])]
-        if "end2end" in custom:
-            meta["end2end"] = str(custom["end2end"]).lower() == "true"
-    except (ValueError, SyntaxError) as e:
-        logger.warning("Could not read ONNX metadata: %s", e)
-    return meta
 
 
 # ----------------------------------------------------------------------
@@ -152,7 +93,7 @@ def _open_onnx(path: str):
     session = ort.InferenceSession(path, providers=["CPUExecutionProvider"])
     inp = session.get_inputs()[0]
     half = inp.type == "tensor(float16)"
-    meta = _onnx_metadata(session.get_modelmeta().custom_metadata_map)
+    meta = onnx_metadata(session.get_modelmeta().custom_metadata_map)
 
     def run(x: np.ndarray) -> np.ndarray:
         return session.run(None, {inp.name: x.astype(np.float16) if half else x})[0]

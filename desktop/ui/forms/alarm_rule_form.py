@@ -8,9 +8,11 @@ from PySide6.QtWidgets import (
 )
 
 from backend.alarm_rules import ALL_ZONES, OP_LABELS
-from backend.config import new_id, save_cameras
+from backend.config import BUNDLED_MODELS_DIR, MODELS_DIR, new_id, save_cameras
+from backend.model_meta import read_class_names
 from backend.models import AlarmRuleSet
 from desktop.core.app_state import AppState
+from desktop.ui.class_picker import ClassCombo, unknown_ids
 
 COL_ZONE, COL_CLASS, COL_OP, COL_COUNT, COL_PLC, COL_LIVE = range(6)
 
@@ -72,12 +74,17 @@ class PlcBitEditor(QWidget):
 
 
 class AlarmRuleDialog(QDialog):
-    def __init__(self, parent=None, camera_id=None):
+    def __init__(self, parent=None, camera_id=None, model_input: str | None = None):
+        """*model_input*: the camera form's (possibly unsaved) model setting;
+        defaults to the saved one.  Its class names fill the class lists."""
         super().__init__(parent)
         self.setWindowTitle("Alarm Kuralı Ayarla")
         self.resize(1100, 600)
         self.camera_id = camera_id
         self.cam = AppState.cameras.get(camera_id, {})
+        if model_input is None:
+            model_input = self.cam.get("custom_model") or self.cam.get("model_size") or "n"
+        self.class_names = read_class_names(model_input, MODELS_DIR, BUNDLED_MODELS_DIR)
         self.zones = [(z.get("id"), z.get("name", "?")) for z in self.cam.get("zones") or [] if z.get("id")]
         self.setup_ui()
         self.populate()
@@ -133,10 +140,10 @@ class AlarmRuleDialog(QDialog):
         self.anchor_box = QWidget()
         al = QHBoxLayout(self.anchor_box); al.setContentsMargins(0, 0, 0, 0)
         self.anchor_zone = self._zone_combo()
-        self.anchor_class = QSpinBox(); self.anchor_class.setRange(0, 9999)
+        self.anchor_class = ClassCombo(self.class_names)
         self.anchor_min = QSpinBox(); self.anchor_min.setRange(1, 999)
         al.addWidget(QLabel("Bölge:")); al.addWidget(self.anchor_zone)
-        al.addWidget(QLabel("Ana parça sınıf ID:")); al.addWidget(self.anchor_class)
+        al.addWidget(QLabel("Ana parça sınıfı:")); al.addWidget(self.anchor_class)
         al.addWidget(QLabel("En az adet:")); al.addWidget(self.anchor_min)
         al.addStretch()
         gl.addWidget(self.anchor_box)
@@ -154,7 +161,7 @@ class AlarmRuleDialog(QDialog):
         rl = QVBoxLayout(rules)
         self.table = QTableWidget(0, 6)
         self.table.setHorizontalHeaderLabels(
-            ["Bölge", "Sınıf ID", "Koşul", "Adet", "Kurala özel PLC biti (isteğe bağlı)", "Canlı"]
+            ["Bölge", "Sınıf", "Koşul", "Adet", "Kurala özel PLC biti (isteğe bağlı)", "Canlı"]
         )
         hdr = self.table.horizontalHeader()
         for c in (COL_ZONE, COL_CLASS, COL_OP, COL_COUNT, COL_PLC):
@@ -173,6 +180,10 @@ class AlarmRuleDialog(QDialog):
         self.live_label.setStyleSheet("color: #6b7280;")
         rb.addWidget(self.live_label)
         rl.addLayout(rb)
+        if not self.class_names:
+            hint = QLabel("ℹ Modelin sınıf isimleri okunamadı; sınıf ID'lerini elle girin.")
+            hint.setStyleSheet("color: #6b7280;")
+            rl.addWidget(hint)
         if not self.zones:
             hint = QLabel("ℹ Bu kamerada bölge tanımlı değil; kurallar tüm görüntüye uygulanır. "
                           "Bölge eklemek için 'Bölge Seç' kullanın.")
@@ -207,7 +218,8 @@ class AlarmRuleDialog(QDialog):
         zone.setCurrentIndex(idx)
         zone.setProperty("rule_id", rule.get("id") or new_id("r"))
 
-        cls = QSpinBox(); cls.setRange(0, 9999); cls.setValue(int(rule.get("class_id", 0)))
+        cls = ClassCombo(self.class_names)
+        cls.setValue(int(rule.get("class_id", min(self.class_names or [0]))))
         op = QComboBox()
         for k, label in OP_LABELS.items():
             op.addItem(label, k)
@@ -303,6 +315,17 @@ class AlarmRuleDialog(QDialog):
             return
         if data["gate"]["mode"] == "plc" and not data["gate"]["plc"]:
             QMessageBox.warning(self, "Hata", "PLC tetik modu için bir PLC seçin.")
+            return
+        used = [r["class_id"] for r in data["rules"]]
+        if data["gate"]["mode"] == "anchor":
+            used.append(data["gate"]["class_id"])
+        missing = unknown_ids(used, self.class_names)
+        if missing and QMessageBox.question(
+            self, "Sınıf modelde yok",
+            "Kamera modelinde olmayan sınıflar kullanılıyor; bu kurallar hiç sağlanmaz:\n\n"
+            + ", ".join(f"ID:{c}" for c in missing) + "\n\nYine de kaydedilsin mi?",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+        ) != QMessageBox.Yes:
             return
         try:
             validated = AlarmRuleSet(**data).model_dump()
