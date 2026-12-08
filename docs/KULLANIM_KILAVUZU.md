@@ -35,6 +35,16 @@ operatör / bakım personeli içindir.
 Ayarların, görsellerin ve kayıtların tutulduğu klasör: **Windows** `%APPDATA%\VDetect`,
 **Linux** `~/.local/share/v-detect`.
 
+### 2.0 sürümünde neler değişti
+
+- **Yalnızca dönüştürülmüş modeller**: uygulama OpenVINO klasörü (`…_openvino_model`) veya ONNX dosyası (`.onnx`)
+  yükler. PyTorch (`.pt`) dosyaları doğrudan yüklenmez; otomatik dönüştürme ve internetten model indirme yoktur
+  (bkz. [Özel model](#3-kamera-ekleme-ve-düzenleme)).
+- **Ekran kartı (CUDA) kullanılmaz**: tespit işlemcide (CPU) yapılır.
+- 1.x'te `best.pt` yazılmış kameralar, yanında dönüştürülmüş model varsa ayar değiştirmeden çalışır.
+- **Sınıflar isimle seçilir**: kamera ayarlarında ve alarm kurallarında ID yerine modelin sınıf listesi.
+- Kamera kartında **Kaydet** butonunun adı **Veri Topla** oldu.
+
 ---
 
 ## 2. Ana pencere
@@ -100,13 +110,24 @@ Ayarların, görsellerin ve kayıtların tutulduğu klasör: **Windows** `%APPDA
 
 > Bölge ve alarm kuralı için kameranın önce kaydedilmiş olması gerekir.
 
+**Sınıf seçimi**: **Seç…** butonu modelin sınıflarını listeler. Arama kutusu ad veya ID ile süzer; **Tümünü Seç**
+listede görünen (aramada bulunan) sınıfların hepsini işaretler, **Seçimi Temizle** tüm işaretleri kaldırır.
+
+![Sınıf seçimi](images/sinif_secimi.png)
+
 **Özel model ve OpenVINO dönüşümü**
 
 - Uygulama PyTorch (`.pt`) modellerini doğrudan yüklemez; model önce OpenVINO'ya (Windows) veya ONNX'e (Linux)
   dönüştürülür. Dönüşüm, geliştirme ortamı kurulu bir bilgisayarda yapılır:
   `python scripts/prepare_models.py yol/best.pt` (her iki biçim için `--format both`).
-- Oluşan `best_openvino_model` klasörünü (veya `best.onnx` dosyasını) `models` klasörüne kopyalayın ve Özel Model
-  alanına `best` yazın. `.pt` dosyasının hedef bilgisayarda olması gerekmez.
+- Oluşan `best_openvino_model` klasörünü **içindeki bütün dosyalarla** (`.xml`, `.bin`, `metadata.yaml`) veya
+  `best.onnx` dosyasını `models` klasörüne kopyalayın ve Özel Model alanına `best` yazın. `.pt` dosyasının hedef
+  bilgisayarda olması gerekmez.
+- `metadata.yaml` sınıf isimlerini taşır. Eksikse model yine çalışır, ama sınıflar isim yerine ID ile girilir.
+- **Özel modeli kurulum paketine gömmek**: kurulumu hazırlayan bilgisayarda dönüştürülmüş modeli projenin
+  `data/models` klasörüne koyup paketi derleyin (`python scripts/build.py`). Model kurulumla gelir; hedef bilgisayarda
+  `models` klasörüne kopyalamak gerekmez. Veri klasöründeki `models` klasöründe aynı adda bir model varsa o kullanılır
+  (sahada modeli güncellemek için).
 - Eski sürümde `best.pt` yazılmış kameralar, yanında dönüştürülmüş model varsa değişiklik yapmadan çalışmaya devam eder.
 - Yalnızca `.pt` varsa kayıt sırasında (ve kartta **⚠ Arıza** olarak) dönüştürme komutu gösterilir.
 - Model hiç yüklenemezse kartta **⚠ Arıza** görünür; nedeni ipucu ve olay listesinde yazar.
@@ -204,9 +225,9 @@ Kuralı devreye alırken parçayı kameraya gösterip sayımları buradan kontro
 1. Bölge editöründe parçanın tamamını kapsayan **Gövde** ve kapak bölgesini kapsayan **Kapak** bölgelerini çizin.
 2. Alarm kuralında:
    - Alarm şartı: **Herhangi bir kural sağlanınca (VEYA)**
-   - Değerlendirme: **Ana parça bölgede görüldüğünde** — Bölge: Gövde, Sınıf: gövde sınıfının ID'si, En az: 1
-   - Kural 1: Gövde — vida sınıfı — **az ise (<)** — 4 — PLC: Ana PLC Byte 3 Bit 0
-   - Kural 2: Kapak — somun sınıfı — **az ise (<)** — 2
+   - Değerlendirme: **Ana parça bölgede görüldüğünde** — Bölge: Gövde, Ana parça sınıfı: gövde, En az: 1
+   - Kural 1: Gövde — vida — **az ise (<)** — 4 — PLC: Ana PLC Byte 3 Bit 0
+   - Kural 2: Kapak — somun — **az ise (<)** — 2
 3. Kaydedin ve **Canlı** sütunundan sayımları doğrulayın.
 
 ---
@@ -314,6 +335,7 @@ Sonraki oturum açılışlarında V-Detect tam ekran başlar. Kaldırmak için a
 | ----------------------------------------- | ----------------------------------------------------------------------------------------------------- |
 | Görüntü yok, Log'da `Failed to connect`   | IP, port, kullanıcı/parola veya RTSP yolu yanlış; kamera ağda erişilebilir mi? (VLC ile `rtsp://…` deneyin) |
 | ⚠ Arıza: Model yüklenemedi                | Seçilen boyut / özel model dönüştürülmüş olarak `models` klasöründe yok → `prepare_models.py` ile dönüştürüp kopyalayın |
+| Sınıf listesi yok, ID yazılması isteniyor | Model bulunamadı ya da model klasöründe `metadata.yaml` yok → klasörü eksiksiz kopyalayın |
 | `PLC: offline`                            | PLC IP / rack / slot; PLC'de PUT/GET erişimine izin verilmiş mi (S7-1200/1500); DB "optimized access" kapalı mı |
 | Alarm hiç oluşmuyor                       | Doğru sınıf seçili mi (⚠ Modelde yok uyarısı var mı)? Değerlendirme koşulu kapalı mı (ana parça görünmüyor / tetik 0)? Canlı sütununa bakın |
 | Hat boşken alarm                          | Değerlendirme koşulunu *Ana parça bölgede görüldüğünde* veya *PLC tetik biti* yapın                    |

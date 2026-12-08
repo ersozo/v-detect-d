@@ -30,6 +30,9 @@ import numpy as np  # noqa: E402
 W, H = 1280, 720
 CLS_GOVDE, CLS_VIDA, CLS_SOMUN = 0, 3, 5
 CLASS_NAMES = {CLS_GOVDE: "gövde", CLS_VIDA: "vida", CLS_SOMUN: "somun"}
+# Classes of the demo custom model "montaj" (metadata.yaml), so the class
+# pickers show names as with a real exported model
+MODEL_NAMES = {0: "gövde", 1: "kapak", 2: "pul", 3: "vida", 4: "cıvata", 5: "somun"}
 
 # Workpiece geometry (image coordinates)
 PLATE = (250, 150, 1010, 590)                       # x1, y1, x2, y2
@@ -121,10 +124,23 @@ def to_qimage(bgr):
     return QImage(rgb.data, rgb.shape[1], rgb.shape[0], 3 * rgb.shape[1], QImage.Format_RGB888).copy()
 
 
+def write_demo_model():
+    """A custom model folder the forms can read class names from (not loadable)."""
+    folder = os.path.join(DATA, "models", "montaj_openvino_model")
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, "montaj.xml"), "w") as f:
+        f.write("<net/>")
+    with open(os.path.join(folder, "montaj.bin"), "wb") as f:
+        f.write(b"\0")
+    with open(os.path.join(folder, "metadata.yaml"), "w", encoding="utf-8") as f:
+        f.write("names:\n" + "".join(f"  {k}: {v}\n" for k, v in MODEL_NAMES.items()))
+
+
 def write_demo_config():
     cams = {
         "cam_1": {"id": "cam_1", "name": "Hat 1 Montaj", "ip": "192.168.10.21", "password": "x",
-                  "enabled": True, "detect_classes": [0, 3, 5], "alarm_color": "#EF4444", "zones": ZONES,
+                  "enabled": True, "custom_model": "montaj", "detect_classes": [0, 3, 5],
+                  "alarm_color": "#EF4444", "zones": ZONES,
                   "plc_outputs": [{"plc_id": "plc_ana", "byte_idx": 2, "bit_idx": 0,
                                    "fault_byte_idx": 2, "fault_bit_idx": 1}],
                   "alarm_rules": {"enabled": True, "logic": "or", "hold_ms": 1000,
@@ -147,6 +163,7 @@ def write_demo_config():
 
 def main() -> int:
     os.makedirs(OUT, exist_ok=True)
+    write_demo_model()
     write_demo_config()
 
     from PySide6.QtGui import QPainter
@@ -209,7 +226,11 @@ def main() -> int:
 
     raw = workpiece_image()
 
-    shot(CameraFormDialog(camera_id="cam_1"), "kamera_ayarlari.png")
+    form = CameraFormDialog(camera_id="cam_1")
+    hint = form.sizeHint()  # the offscreen screen is small: use the full natural width
+    shot(form, "kamera_ayarlari.png", (max(hint.width(), form.minimumWidth()), hint.height()))
+    picker = form.class_selector.make_picker()
+    shot(picker, "sinif_secimi.png", (420, 330))
     shot(AlarmRuleDialog(camera_id="cam_1"), "alarm_kurali.png", (1100, 560))
     shot(PLCManagerDialog(), "plc_yonetimi.png")
     shot(PLCFormDialog(plc_id="plc_ana"), "plc_ayarlari.png")
@@ -227,9 +248,16 @@ def main() -> int:
             "name": "capture", "msg": msg, "levelno": level,
             "levelname": logging.getLevelName(level), "camera_id": "cam_1"}))
 
+    # Start from an empty buffer and show Windows paths, not this temp folder
+    win_data = r"C:\Users\operator\AppData\Roaming\VDetect"
+    ml.buffer._entries.clear()
+    type(ml).log_file = property(lambda self: win_data + r"\logs\vdetect.log")
+    log("event_store").info("Event store ready: %s", win_data + r"\events.db")
+    log("vdetect").info("Loaded 2 cameras from database")
     log("vdetect").info("Starting V-Detect Application v2.0.0")
     cam_log(logging.INFO, "Process started (v2.0.0) – rtsp://admin:x@192.168.10.21:554/stream1")
-    cam_log(logging.INFO, "Loaded OpenVINO-compatible model: data/models/montaj_openvino_model (Format: openvino)")
+    cam_log(logging.INFO, "Loaded openvino model: " + win_data + r"\models\montaj_openvino_model "
+                          "(input 640x640, 6 classes)")
     cam_log(logging.WARNING, "Failed to connect: rtsp://admin:x@192.168.10.21:554/stream1")
     cam_log(logging.INFO, "Reconnecting to rtsp://admin:x@192.168.10.21:554/stream1 ...")
     cam_log(logging.INFO, "Connected: rtsp://admin:x@192.168.10.21:554/stream1")
