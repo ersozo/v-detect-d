@@ -281,8 +281,14 @@ def test_camera_form_class_picker(ui, monkeypatch):
     picker.search.setText("İNSAN")                                 # Turkish name of 'person'
     visible = [i.data(Qt.UserRole) for i in picker._items() if not i.isHidden()]
     assert visible == [3]
+    picker.search.setText("v")                                     # 'vida' only
+    picker.select_all()
+    assert picker.selected() == [0, 1]
+    picker.search.setText("")
+    picker.select_all()
+    assert picker.selected() == [0, 1, 2, 3] and picker.count_label.text() == "4 sınıf seçili"
+    picker.clear()
     picker.set_checked(3)
-    picker.set_checked(0, False)
     picker.set_checked(2)
     assert picker.selected() == [2, 3]
     sel.set_selected(picker.selected())

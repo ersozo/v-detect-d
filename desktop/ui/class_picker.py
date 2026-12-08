@@ -87,6 +87,9 @@ class ClassPickerDialog(QDialog):
 
         bottom = QHBoxLayout()
         self.count_label = QLabel()
+        select_all = QPushButton("Tümünü Seç")
+        select_all.setToolTip("Listede görünen sınıfların hepsini işaretler (arama varsa sadece bulunanları).")
+        select_all.clicked.connect(self.select_all)
         clear = QPushButton("Seçimi Temizle")
         clear.clicked.connect(self.clear)
         cancel = QPushButton("İptal")
@@ -96,7 +99,7 @@ class ClassPickerDialog(QDialog):
         ok.clicked.connect(self.accept)
         bottom.addWidget(self.count_label)
         bottom.addStretch()
-        for b in (clear, cancel, ok):
+        for b in (select_all, clear, cancel, ok):
             bottom.addWidget(b)
         lay.addLayout(bottom)
         self._update_count()
@@ -111,6 +114,12 @@ class ClassPickerDialog(QDialog):
 
     def _update_count(self, *_):
         self.count_label.setText(f"{len(self.selected())} sınıf seçili")
+
+    def select_all(self):
+        """Check every visible item, so a search narrows what gets selected."""
+        for item in self._items():
+            if not item.isHidden():
+                item.setCheckState(Qt.Checked)
 
     def clear(self):
         for item in self._items():
