@@ -10,6 +10,28 @@ from PySide6.QtCore import Qt, Signal, Slot, QThread
 
 from desktop.core.app_state import AppState
 
+
+def button_style(bg: str | None = None, fg: str = "white") -> str:
+    """Card button look, drawn by Qt instead of the platform style.
+
+    A stylesheet that only sets a background leaves the frame to the native
+    style, which on macOS draws coloured buttons inconsistently (square vs.
+    rounded) and forces a ~80 px minimum width.  Every card button gets the
+    same explicit frame; *bg* None = neutral button.
+    """
+    if bg is None:
+        base = "background-color: #f9fafb; color: #111827; border: 1px solid #d1d5db;"
+        hover = "background-color: #e5e7eb;"
+    else:
+        base = f"background-color: {bg}; color: {fg}; font-weight: bold; border: 1px solid {bg};"
+        hover = "border: 1px solid white;"
+    return (
+        f"QPushButton {{ {base} border-radius: 4px; padding: 3px 10px; }}"
+        f"QPushButton:hover {{ {hover} }}"
+        "QPushButton:disabled { background-color: #4b5563; color: #9ca3af; border: 1px solid #4b5563; }"
+    )
+
+
 class ElidedLabel(QLabel):
     """QLabel that shrinks with '…' instead of forcing the layout wider."""
 
@@ -144,11 +166,11 @@ class CameraCard(QWidget):
 
         self.edit_btn = QPushButton("Düzenle")
         self.edit_btn.clicked.connect(self.open_edit)
-        self.edit_btn.setMinimumWidth(64)
+        self.edit_btn.setStyleSheet(button_style())
 
         self.delete_btn = QPushButton("Sil")
         self.delete_btn.clicked.connect(self.delete_camera)
-        self.delete_btn.setMinimumWidth(64)
+        self.delete_btn.setStyleSheet(button_style())
 
         self.toggle_btn = QPushButton()
         self.toggle_btn.setMinimumWidth(64)
@@ -157,10 +179,10 @@ class CameraCard(QWidget):
         self.record_btn = QPushButton("Veri Topla")
         self.record_btn.setToolTip("Model eğitimi için kare/video toplamayı başlatır (mod: ⚙)")
         self.record_btn.clicked.connect(self.toggle_record)
-        self.record_btn.setMinimumWidth(64)
 
         self.record_settings_btn = QPushButton("⚙") # Gear icon for settings
         self.record_settings_btn.setFixedWidth(30)
+        self.record_settings_btn.setStyleSheet(button_style().replace("padding: 3px 10px", "padding: 3px 0"))
         self.record_settings_btn.clicked.connect(self.open_record_settings)
         self.record_settings_btn.setToolTip("Veri Toplama Ayarları")
 
@@ -202,7 +224,7 @@ class CameraCard(QWidget):
 
         if is_enabled:
             self.toggle_btn.setText("Durdur")
-            self.toggle_btn.setStyleSheet("background-color: #ce8106; color: white; font-weight: bold;")
+            self.toggle_btn.setStyleSheet(button_style("#ce8106"))
             self.name_label.setStyleSheet("font-weight: bold; font-size: 16px; color: #10b981;") # Greenish
             self.record_btn.setEnabled(True)
             self.record_settings_btn.setEnabled(True)
@@ -216,7 +238,7 @@ class CameraCard(QWidget):
                 self.worker.start()
         else:
             self.toggle_btn.setText("Başlat")
-            self.toggle_btn.setStyleSheet("background-color: #10b981; color: white; font-weight: bold;")
+            self.toggle_btn.setStyleSheet(button_style("#10b981"))
             self.name_label.setStyleSheet("font-weight: bold; font-size: 16px; color: #6b7280;") # Gray
             self.record_btn.setEnabled(False)
             self.record_settings_btn.setEnabled(False)
@@ -233,10 +255,10 @@ class CameraCard(QWidget):
         dc = cam_data.get("data_collection") or {}
         if dc.get("enabled"):
             self.record_btn.setText("Toplamayı Bitir")
-            self.record_btn.setStyleSheet("background-color: #ef4444; color: white; font-weight: bold;")
+            self.record_btn.setStyleSheet(button_style("#ef4444"))
         else:
             self.record_btn.setText("Veri Topla")
-            self.record_btn.setStyleSheet("")
+            self.record_btn.setStyleSheet(button_style())
 
     def set_alarm_visual(self, active: bool):
         """Changes the card background to signal a detection/alarm."""
