@@ -35,7 +35,7 @@ tr { page-break-inside: avoid; }
 th { background: #e5e7eb; text-align: left; }
 th, td { border: 1px solid #d1d5db; padding: 4px 6px; vertical-align: top; }
 img { max-width: 100%; border: 1px solid #d1d5db; page-break-inside: avoid; }
-p img:not(:only-child) { max-width: 48%; vertical-align: top; margin-right: 2%; }
+p img:not(:only-child) { max-width: 42%; vertical-align: top; margin-right: 2%; }
 blockquote { margin: 8pt 0; padding: 6pt 10pt; background: #eff6ff; border-left: 4px solid #3b82f6; }
 blockquote p { margin: 0; }
 hr { display: none; }
