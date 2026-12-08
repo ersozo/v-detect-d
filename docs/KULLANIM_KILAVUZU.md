@@ -166,6 +166,9 @@ Kameraya özel bit girilmese bile işaretli PLC'nin ortak *Tetik (Detection)* ve
 4. Gerekirse başka bölgeler çizin, sonra **Kaydet**.
 
 - *Geri Al* son noktayı, *Çizimi Temizle* henüz eklenmemiş çizimi siler.
+- **Bölgenin şeklini düzeltmek** için listeden bölgeyi seçip *Seçili Bölgeyi Yeniden Çiz*'e basın. Eski şekil kesikli
+  çizgiyle görünür; yeni köşeleri tıklayıp şekli kapatınca bölgenin şekli değişir. Adı, rengi ve **alarm kuralları
+  korunur**. Vazgeçmek için *Çizimi Temizle*. Değişiklik **Kaydet** ile uygulanır.
 - *Seçili Bölgeyi Sil* listedeki bölgeyi kaldırır. Bölge alarm kurallarında kullanılıyorsa onay istenir ve
   **Kaydet**'e basınca o bölgeyi kullanan kurallar da silinir (İptal edilirse hiçbir şey değişmez). Ana parça koşulu
   o bölgedeyse *Tüm bölgeler / tüm görüntü* olur; hiç kural kalmazsa alarm kuralları kapanır.

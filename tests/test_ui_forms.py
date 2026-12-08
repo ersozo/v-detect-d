@@ -442,3 +442,66 @@ def test_deleting_zone_removes_its_rules(ui, monkeypatch):
     d2.reject()
     assert cam["alarm_rules"]["rules"][0]["id"] == "r3" and cam["zones"][0]["id"] == "z_c"
     del ui.AppState.cameras["cam_z"]
+
+
+def test_redraw_zone_keeps_id_name_colour_and_rules(ui, monkeypatch):
+    from PySide6.QtCore import QPointF
+    from desktop.ui.forms.roi_form import RoiEditorDialog
+
+    monkeypatch.setattr(RoiEditorDialog, "fetch_preview", lambda self: None)
+    monkeypatch.setattr(ui.AppState.process_mgr, "send_command", lambda cid, cmd: None)
+    rule = {"id": "r1", "zone_id": "z_a", "class_id": 3, "op": "<", "count": 4, "plc_output": None}
+    cam = ui.AppState.cameras["cam_r"] = {
+        "id": "cam_r", "name": "Yeniden Çiz", "ip": "10.0.0.10", "password": "x", "enabled": False,
+        "zones": [{"id": "z_a", "name": "Gövde", "color": "#EF4444",
+                   "points": [{"x": 0, "y": 0}, {"x": 9, "y": 0}, {"x": 9, "y": 9}]},
+                  {"id": "z_b", "name": "Kapak", "color": "#10B981",
+                   "points": [{"x": 1, "y": 1}, {"x": 5, "y": 1}, {"x": 5, "y": 5}]}],
+        "alarm_rules": {"enabled": True, "logic": "or", "hold_ms": 1000, "gate": {"mode": "always"},
+                        "rules": [rule]},
+    }
+    d = RoiEditorDialog(camera_id="cam_r")
+
+    def draw(points):
+        for x, y in points:
+            d.canvas.active_points.append(QPointF(x, y))
+            d.canvas.point_added.emit(QPointF(x, y))
+        d.canvas.is_closed = True
+        d.canvas.drawing_completed.emit()
+
+    d.start_redraw()                                       # nothing selected
+    assert "Önce listeden" in ui.warnings[-1] and d.redraw_index is None
+
+    d.zone_list.setCurrentRow(0)
+    d.start_redraw()
+    assert d.redraw_index == 0 and d.canvas.ghost_index == 0 and "Gövde" in d.redraw_label.text()
+    draw([(10, 10), (40, 10), (40, 30), (10, 30)])
+    assert d.redraw_index is None and d.canvas.ghost_index is None and not d.canvas.active_points
+    z = d.zones[0]
+    assert (z["id"], z["name"], z["color"]) == ("z_a", "Gövde", "#EF4444") and len(z["points"]) == 4
+    assert z["points"][1] == {"x": 40, "y": 10} and len(d.zones) == 2
+    assert d.zone_list.currentRow() == 0                   # still selected
+
+    # Picking another zone or "Çizimi Temizle" abandons a redraw
+    d.start_redraw()
+    draw_partial = [(1, 1), (2, 2)]
+    for x, y in draw_partial:
+        d.canvas.active_points.append(QPointF(x, y))
+        d.canvas.point_added.emit(QPointF(x, y))
+    d.zone_list.setCurrentRow(1)
+    assert d.redraw_index is None and not d.canvas.active_points
+    d.start_redraw()
+    d.clear_drawing()
+    assert d.redraw_index is None and len(d.zones[1]["points"]) == 3
+
+    # A normal drawing still makes a new zone (and deselects)
+    draw([(50, 50), (60, 50), (60, 60)])
+    assert d.zone_list.selectedItems() == [] and len(d.zones) == 2
+    d.add_current_zone()
+    assert len(d.zones) == 3
+
+    d.save_zones()
+    saved = ui.load()["cam_r"]
+    assert saved["zones"][0]["id"] == "z_a" and len(saved["zones"][0]["points"]) == 4
+    assert saved["alarm_rules"]["rules"] == [rule]          # rules untouched
+    del ui.AppState.cameras["cam_r"]

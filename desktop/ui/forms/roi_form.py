@@ -32,6 +32,7 @@ class RoiCanvasWidget(QWidget):
         self.is_closed = False
         self.hover_point = None
         self.placeholder = "Görüntü bekleniyor..."
+        self.ghost_index = None  # zone being redrawn: old shape drawn dashed
 
         self.setMouseTracking(True)
 
@@ -148,13 +149,21 @@ class RoiCanvasWidget(QWidget):
             return QPointF(x_offset + p.x() * scale_x, y_offset + p.y() * scale_y)
 
         # Draw Saved Zones
-        for zone in self.zones:
+        for zi, zone in enumerate(self.zones):
             pts = zone.get("points", [])
             if len(pts) < 3:
                 continue
 
             poly = QPolygonF([to_view(QPointF(p["x"], p["y"])) for p in pts])
             color = QColor(zone_color(zone))
+            if zi == self.ghost_index:
+                painter.setPen(QPen(color, 2, Qt.DashLine))
+                painter.setBrush(Qt.NoBrush)
+                painter.drawPolygon(poly)
+                painter.setPen(Qt.white)
+                fp = to_view(QPointF(pts[0]["x"], pts[0]["y"]))
+                painter.drawText(fp, f"{zone.get('name', 'Zone')} (eski şekil)")
+                continue
 
             fill_color = QColor(color)
             fill_color.setAlphaF(0.25)
@@ -210,6 +219,7 @@ class RoiEditorDialog(QDialog):
 
         self.zones = []
         self.removed_zone_ids: set[str] = set()  # rules using them go on save
+        self.redraw_index = None  # zone whose points the next closed drawing replaces
         cam_data = AppState.cameras.get(self.camera_id, {})
         if cam_data.get("zones"):
             self.zones = [dict(z) for z in cam_data["zones"]]
@@ -243,7 +253,7 @@ class RoiEditorDialog(QDialog):
         undo_btn = QPushButton("Geri Al")
         undo_btn.clicked.connect(self.canvas.undo_last_point)
         clear_btn = QPushButton("Çizimi Temizle")
-        clear_btn.clicked.connect(self.canvas.reset_drawing)
+        clear_btn.clicked.connect(self.clear_drawing)
         tools_layout.addWidget(undo_btn)
         tools_layout.addWidget(clear_btn)
         canvas_layout.addLayout(tools_layout)
@@ -281,7 +291,18 @@ class RoiEditorDialog(QDialog):
         # Picking a colour recolours the selected zone; starting a new
         # drawing deselects, so the colour then applies to the new zone.
         self.color_btn.color_picked.connect(self._on_color_picked)
-        self.canvas.point_added.connect(lambda _p: self.zone_list.clearSelection())
+        self.canvas.point_added.connect(self._on_point_added)
+        self.canvas.drawing_completed.connect(self._on_drawing_completed)
+
+        self.redraw_btn = QPushButton("Seçili Bölgeyi Yeniden Çiz")
+        self.redraw_btn.setToolTip("Bölgenin adı, rengi ve alarm kuralları korunur; sadece şekli değişir.")
+        self.redraw_btn.clicked.connect(self.start_redraw)
+        sidebar_layout.addWidget(self.redraw_btn)
+        self.redraw_label = QLabel()
+        self.redraw_label.setWordWrap(True)
+        self.redraw_label.setStyleSheet("color: #2563eb; font-weight: bold;")
+        self.redraw_label.setVisible(False)
+        sidebar_layout.addWidget(self.redraw_label)
 
         remove_btn = QPushButton("Seçili Bölgeyi Sil")
         remove_btn.clicked.connect(self.remove_zone)
@@ -307,7 +328,52 @@ class RoiEditorDialog(QDialog):
         sel = self.zone_list.selectedItems()
         return sel[0].data(Qt.UserRole) if sel else None
 
+    # ------------------------------------------------------------------
+    # Redraw an existing zone (keeps id, name, colour and its alarm rules)
+    # ------------------------------------------------------------------
+    def start_redraw(self):
+        idx = self._selected_zone_index()
+        if idx is None:
+            QMessageBox.information(self, "Bilgi", "Önce listeden yeniden çizilecek bölgeyi seçin.")
+            return
+        self.redraw_index = idx
+        self.canvas.reset_drawing()
+        self.canvas.ghost_index = idx
+        self.canvas.update()
+        self.redraw_label.setText(
+            f"'{self.zones[idx]['name']}' yeniden çiziliyor: yeni köşeleri tıklayın ve şekli kapatın. "
+            "Vazgeçmek için 'Çizimi Temizle'.")
+        self.redraw_label.setVisible(True)
+
+    def cancel_redraw(self):
+        self.redraw_index = None
+        self.canvas.ghost_index = None
+        self.redraw_label.setVisible(False)
+        self.canvas.update()
+
+    def clear_drawing(self):
+        self.cancel_redraw()
+        self.canvas.reset_drawing()
+
+    def _on_point_added(self, _pt):
+        # A new drawing deselects (the colour then applies to the new zone);
+        # while redrawing the zone stays selected.
+        if self.redraw_index is None:
+            self.zone_list.clearSelection()
+
+    def _on_drawing_completed(self):
+        idx = self.redraw_index
+        if idx is None:
+            return  # new zone: named and added with "Listeye Ekle"
+        self.zones[idx]["points"] = [{"x": p.x(), "y": p.y()} for p in self.canvas.active_points]
+        self.cancel_redraw()
+        self.canvas.reset_drawing()
+        self.update_zone_list()
+        self.zone_list.setCurrentRow(idx)
+
     def _on_zone_selected(self):
+        if self.redraw_index is not None and self._selected_zone_index() != self.redraw_index:
+            self.clear_drawing()  # another zone picked: abandon the redraw
         idx = self._selected_zone_index()
         if idx is None:
             self._select_color(next_free_color(self.zones))
@@ -364,6 +430,8 @@ class RoiEditorDialog(QDialog):
             return
         idx = sel[0].data(Qt.UserRole)
         zone_id = self.zones[idx].get("id")
+        if self.redraw_index is not None:
+            self.clear_drawing()
         cam = AppState.cameras.get(self.camera_id, {})
         # What saving would do to the rules (zones removed before included)
         before, _, _ = prune_zone_rules(cam.get("alarm_rules"), self.removed_zone_ids)
