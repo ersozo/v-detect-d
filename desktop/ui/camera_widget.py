@@ -224,7 +224,7 @@ class CameraCard(QWidget):
 
         if is_enabled:
             self.toggle_btn.setText("Durdur")
-            self.toggle_btn.setStyleSheet(button_style("#ce8106"))
+            self.toggle_btn.setStyleSheet(button_style("#ef4444"))  # red: stops the camera
             self.name_label.setStyleSheet("font-weight: bold; font-size: 16px; color: #10b981;") # Greenish
             self.record_btn.setEnabled(True)
             self.record_settings_btn.setEnabled(True)
@@ -255,7 +255,7 @@ class CameraCard(QWidget):
         dc = cam_data.get("data_collection") or {}
         if dc.get("enabled"):
             self.record_btn.setText("Toplamayı Bitir")
-            self.record_btn.setStyleSheet(button_style("#ef4444"))
+            self.record_btn.setStyleSheet(button_style("#ce8106"))  # amber: collection running
         else:
             self.record_btn.setText("Veri Topla")
             self.record_btn.setStyleSheet(button_style())
