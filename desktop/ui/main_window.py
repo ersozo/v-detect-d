@@ -259,6 +259,10 @@ class MainWindow(QMainWindow):
 
     def populate_cameras(self):
         """Loads cameras from AppState and adds to grid."""
+        # The enlarged camera was deleted: back to the grid instead of an
+        # empty screen with no card to double-click.
+        if self.fullscreen_camera_id not in AppState.cameras:
+            self.fullscreen_camera_id = None
         idx = 0
         for cam_id, cam_data in AppState.cameras.items():
             # If in full-screen mode, only show the selected camera

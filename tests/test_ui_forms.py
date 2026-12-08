@@ -356,3 +356,30 @@ def test_alarm_rules_class_names(ui, monkeypatch):
     assert c2.isEditable()
     c2.setValue(12)
     assert c2.value() == 12
+
+
+def test_deleting_enlarged_camera_returns_to_grid(ui, monkeypatch):
+    """Double-click enlarges a camera; deleting it must bring the grid back."""
+    import desktop.ui.camera_widget as cw
+    from PySide6.QtWidgets import QWidget
+    from desktop.ui.main_window import MainWindow
+
+    class PlainVideo(QWidget):  # OpenGL is not available offscreen
+        def update_frame(self, *a):
+            pass
+
+    monkeypatch.setattr(cw, "OpenGLVideoWidget", PlainVideo)
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.Yes))
+    ui.AppState.cameras["cam_x"] = {"id": "cam_x", "name": "Silinecek", "ip": "10.0.0.7",
+                                    "password": "x", "enabled": False}
+    ui.AppState.cameras["cam_y"] = {"id": "cam_y", "name": "Kalan", "ip": "10.0.0.8",
+                                    "password": "x", "enabled": False}
+    win = MainWindow()
+    win.on_camera_double_clicked("cam_x")
+    assert list(win.camera_cards) == ["cam_x"]
+
+    win.camera_cards["cam_x"].delete_camera()
+    assert win.fullscreen_camera_id is None
+    assert "cam_x" not in win.camera_cards and "cam_y" in win.camera_cards
+    assert set(win.camera_cards) == set(ui.AppState.cameras)
+    win.close()
