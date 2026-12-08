@@ -57,7 +57,7 @@ Ayarların, görsellerin ve kayıtların tutulduğu klasör: **Windows** `%APPDA
 | --------------- | ---------------------------------------------------------------------------------------- |
 | Durdur / Başlat | Kamerayı durdurur veya başlatır (durdurulan kamera arıza sayılmaz)                         |
 | ⚙               | Veri toplama ayarları ([Bölüm 8](#8-veri-toplama-model-eğitimi-için))                      |
-| Kaydet / Durdur | Veri toplamayı başlatır / bitirir                                                          |
+| Veri Topla / Durdur | Veri toplamayı başlatır / bitirir                                                      |
 | Düzenle         | Kamera ayarları                                                                          |
 | Sil             | Kamerayı siler (onay istenir)                                                            |
 
@@ -268,7 +268,7 @@ Kendi modelinizi eğitmek için ham görüntü toplar.
 ![Veri toplama](images/veri_toplama.png)
 
 1. Kamera kartında **⚙** ile modu seçin: **Kare Kaydet** (her N karede bir görsel) veya **Video Kaydet**.
-2. **Kaydet** ile başlatın; buton kırmızı **Durdur**'a döner. Tekrar basınca kayıt biter.
+2. **Veri Topla** ile başlatın; buton kırmızı **Durdur**'a döner. Tekrar basınca kayıt biter.
 
 - Her başlatma yeni bir oturum klasörü açar: `captures/<kamera adı>/training/session_<zaman>/`.
 - Kayıt sırasında işlemciyi korumak için **tespit durdurulur**; o kamera alarm üretmez.

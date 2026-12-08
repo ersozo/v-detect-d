@@ -154,7 +154,8 @@ class CameraCard(QWidget):
         self.toggle_btn.setMinimumWidth(64)
         self.toggle_btn.clicked.connect(self.toggle_camera)
 
-        self.record_btn = QPushButton("Kaydet")
+        self.record_btn = QPushButton("Veri Topla")
+        self.record_btn.setToolTip("Model eğitimi için kare/video toplamayı başlatır (mod: ⚙)")
         self.record_btn.clicked.connect(self.toggle_record)
         self.record_btn.setMinimumWidth(64)
 
@@ -234,7 +235,7 @@ class CameraCard(QWidget):
             self.record_btn.setText("Durdur")
             self.record_btn.setStyleSheet("background-color: #ef4444; color: white; font-weight: bold;")
         else:
-            self.record_btn.setText("Kaydet")
+            self.record_btn.setText("Veri Topla")
             self.record_btn.setStyleSheet("")
 
     def set_alarm_visual(self, active: bool):
