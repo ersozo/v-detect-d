@@ -55,6 +55,31 @@ GATE_MODES = ("always", "anchor", "plc")
 ANCHOR_OFF_DELAY = 0.5
 
 
+def prune_zone_rules(alarm_rules: dict | None, zone_ids) -> tuple[dict | None, int, bool]:
+    """Drop the rules that use one of the deleted *zone_ids*.
+
+    An anchor gate on a deleted zone falls back to all zones (the anchor
+    class still has to be seen).  If no rule is left the rule set is
+    switched off, i.e. back to "any detection in the zones = alarm".
+    Returns ``(new alarm_rules, removed rule count, gate changed)``.
+    """
+    zone_ids = set(zone_ids or ()) - {ALL_ZONES, None, ""}  # "all zones" is never deleted
+    if not alarm_rules or not zone_ids:
+        return alarm_rules, 0, False
+    ar = dict(alarm_rules)
+    rules = list(ar.get("rules") or [])
+    kept = [r for r in rules if r.get("zone_id") not in zone_ids]
+    ar["rules"] = kept
+    gate = dict(ar.get("gate") or {})
+    gate_changed = gate.get("zone_id") in zone_ids
+    if gate_changed:
+        gate["zone_id"] = ALL_ZONES
+        ar["gate"] = gate
+    if not kept:
+        ar["enabled"] = False
+    return ar, len(rules) - len(kept), gate_changed
+
+
 def rules_enabled(cam_cfg: dict) -> bool:
     ar = cam_cfg.get("alarm_rules") or {}
     return bool(ar.get("enabled")) and bool(ar.get("rules"))

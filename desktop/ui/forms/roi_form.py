@@ -9,6 +9,7 @@ from PySide6.QtCore import Qt, Signal, QPointF
 from PySide6.QtGui import QPainter, QColor, QPen, QImage, QPolygonF, QPixmap, QIcon
 
 from desktop.core.app_state import AppState
+from backend.alarm_rules import prune_zone_rules
 from backend.config import new_id, normalize_zones
 from backend.zone_colors import zone_color, next_free_color
 from desktop.ui.color_button import ColorButton
@@ -208,6 +209,7 @@ class RoiEditorDialog(QDialog):
         self.camera_id = camera_id
 
         self.zones = []
+        self.removed_zone_ids: set[str] = set()  # rules using them go on save
         cam_data = AppState.cameras.get(self.camera_id, {})
         if cam_data.get("zones"):
             self.zones = [dict(z) for z in cam_data["zones"]]
@@ -363,18 +365,27 @@ class RoiEditorDialog(QDialog):
         idx = sel[0].data(Qt.UserRole)
         zone_id = self.zones[idx].get("id")
         cam = AppState.cameras.get(self.camera_id, {})
-        rules = (cam.get("alarm_rules") or {}).get("rules", [])
-        gate = (cam.get("alarm_rules") or {}).get("gate") or {}
-        used = sum(1 for r in rules if r.get("zone_id") == zone_id) + (gate.get("zone_id") == zone_id)
-        if used:
+        # What saving would do to the rules (zones removed before included)
+        before, _, _ = prune_zone_rules(cam.get("alarm_rules"), self.removed_zone_ids)
+        after, n_rules, gate_changed = prune_zone_rules(before, self.removed_zone_ids | {zone_id})
+        if n_rules or gate_changed:
+            lines = []
+            if n_rules:
+                lines.append(f"Bu bölgeyi kullanan {n_rules} alarm kuralı da silinecek.")
+            if gate_changed:
+                lines.append("Ana parça koşulu bu bölgede; 'Tüm bölgeler / tüm görüntü' olarak değişecek.")
+            if (before or {}).get("enabled") and not (after or {}).get("enabled"):
+                lines.append("Hiç kural kalmayacağı için alarm kuralları kapanacak: bölgelerdeki "
+                             "herhangi bir tespit alarm üretir.")
             reply = QMessageBox.question(
                 self, "Uyarı",
-                f"Bu bölge {used} alarm kuralında kullanılıyor. Silinirse bu kurallar "
-                "değerlendirilmez (alarm üretmez). Yine de silinsin mi?",
+                "\n".join(lines) + "\n\nDeğişiklikler Kaydet'e basınca uygulanır. Bölge silinsin mi?",
                 QMessageBox.Yes | QMessageBox.No,
             )
             if reply != QMessageBox.Yes:
                 return
+        if zone_id:
+            self.removed_zone_ids.add(zone_id)
         del self.zones[idx]
         self.update_zone_list()
         self._on_zone_selected()  # nothing selected now: back to next free colour
@@ -404,9 +415,20 @@ class RoiEditorDialog(QDialog):
 
         cam["zones"] = self.zones
         cam["roi"] = None
+        # Rules on deleted zones go with them (confirmed in remove_zone)
+        gone = self.removed_zone_ids - {z.get("id") for z in self.zones}
+        ar, n_rules, gate_changed = prune_zone_rules(cam.get("alarm_rules"), gone)
+        rules_changed = bool(n_rules or gate_changed)
+        if rules_changed:
+            cam["alarm_rules"] = ar
 
         from backend.config import save_cameras
         save_cameras(AppState.cameras)
 
         AppState.process_mgr.send_command(self.camera_id, {"cmd": "set_zones", "zones": self.zones})
+        if rules_changed:
+            # Clears the PLC bits of deleted rules and updates the engine
+            AppState.plc_mgr.set_cameras(AppState.cameras)
+            if cam.get("enabled", True):
+                AppState.process_mgr.push_runtime_config(cam)
         self.accept()

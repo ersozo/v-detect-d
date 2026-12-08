@@ -383,3 +383,62 @@ def test_deleting_enlarged_camera_returns_to_grid(ui, monkeypatch):
     assert "cam_x" not in win.camera_cards and "cam_y" in win.camera_cards
     assert set(win.camera_cards) == set(ui.AppState.cameras)
     win.close()
+
+
+def test_deleting_zone_removes_its_rules(ui, monkeypatch):
+    from desktop.ui.forms.roi_form import RoiEditorDialog
+
+    monkeypatch.setattr(RoiEditorDialog, "fetch_preview", lambda self: None)
+    sent = []
+    monkeypatch.setattr(ui.AppState.process_mgr, "send_command", lambda cid, cmd: sent.append(cmd))
+    asked = []
+    answer = [QMessageBox.No]
+    monkeypatch.setattr(QMessageBox, "question",
+                        staticmethod(lambda *a, **k: asked.append(a[2]) or answer[0]))
+    cam = ui.AppState.cameras["cam_z"] = {
+        "id": "cam_z", "name": "Bölge Testi", "ip": "10.0.0.9", "password": "x", "enabled": True,
+        "zones": [{"id": "z_a", "name": "A", "points": [{"x": 0, "y": 0}, {"x": 9, "y": 0}, {"x": 9, "y": 9}]},
+                  {"id": "z_b", "name": "B", "points": [{"x": 0, "y": 0}, {"x": 5, "y": 0}, {"x": 5, "y": 5}]}],
+        "alarm_rules": {"enabled": True, "logic": "or", "hold_ms": 1000,
+                        "gate": {"mode": "anchor", "zone_id": "z_a", "class_id": 0, "min_count": 1},
+                        "rules": [{"id": "r1", "zone_id": "z_a", "class_id": 3, "op": "<", "count": 4,
+                                   "plc_output": {"plc_id": "p1", "db_number": None, "byte_idx": 6, "bit_idx": 1}},
+                                  {"id": "r2", "zone_id": "z_b", "class_id": 5, "op": "<", "count": 2,
+                                   "plc_output": None}]},
+    }
+    ui.AppState.plc_mgr.set_cameras(ui.AppState.cameras)
+
+    def select(d, zone_id):
+        d.zone_list.setCurrentRow([z["id"] for z in d.zones].index(zone_id))
+
+    d = RoiEditorDialog(camera_id="cam_z")
+    select(d, "z_a")
+    d.remove_zone()                                                   # answered No
+    assert "1 alarm kuralı da silinecek" in asked[-1] and "Ana parça" in asked[-1]
+    assert [z["id"] for z in d.zones] == ["z_a", "z_b"]
+
+    answer[0] = QMessageBox.Yes
+    d.remove_zone()
+    assert [z["id"] for z in d.zones] == ["z_b"]
+    assert cam["alarm_rules"]["rules"][0]["id"] == "r1"               # nothing applied before Kaydet
+
+    select(d, "z_b")                                                  # last rule: rules switch off
+    d.remove_zone()
+    assert "kapanacak" in asked[-1]
+    d.save_zones()
+    saved = ui.load()["cam_z"]
+    assert saved["zones"] == [] and saved["alarm_rules"]["rules"] == []
+    assert saved["alarm_rules"]["enabled"] is False and saved["alarm_rules"]["gate"]["zone_id"] == "*"
+    assert ("p1", None, 6, 1) in ui.AppState.plc_mgr._pending_clears  # rule bit reset on the PLC
+    assert any(c.get("cmd") == "update_config" and c["rules_mode"] is False for c in sent)
+
+    # Cancelled editor: rules stay
+    cam["zones"] = [{"id": "z_c", "name": "C", "points": [{"x": 0, "y": 0}, {"x": 9, "y": 0}, {"x": 9, "y": 9}]}]
+    cam["alarm_rules"] = dict(saved["alarm_rules"], enabled=True,
+                              rules=[{"id": "r3", "zone_id": "z_c", "class_id": 1, "op": ">", "count": 0}])
+    d2 = RoiEditorDialog(camera_id="cam_z")
+    select(d2, "z_c")
+    d2.remove_zone()
+    d2.reject()
+    assert cam["alarm_rules"]["rules"][0]["id"] == "r3" and cam["zones"][0]["id"] == "z_c"
+    del ui.AppState.cameras["cam_z"]

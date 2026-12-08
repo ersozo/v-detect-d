@@ -1,6 +1,6 @@
 import pytest
 
-from alarm_rules import RuleEngine, effective_detect_classes
+from alarm_rules import RuleEngine, effective_detect_classes, prune_zone_rules
 from models import CameraConfig
 
 BASE = {"enabled": True, "logic": "and", "hold_ms": 1000, "gate": {"mode": "always"},
@@ -84,3 +84,25 @@ def test_model_validation():
         CameraConfig(id="c", name="n", ip="1", alarm_rules={"enabled": True, "rules": [{"id": "r", "class_id": 1, "op": "~"}]})
     with pytest.raises(Exception):
         CameraConfig(id="c", name="n", ip="1", plc_outputs=[{"plc_id": "p", "byte_idx": 0, "bit_idx": 8}])
+
+
+def test_prune_zone_rules():
+    ar = {"enabled": True, "logic": "or", "hold_ms": 1000,
+          "gate": {"mode": "anchor", "zone_id": "z1", "class_id": 0, "min_count": 1},
+          "rules": [{"id": "a", "zone_id": "z1", "class_id": 3, "op": "<", "count": 4},
+                    {"id": "b", "zone_id": "z2", "class_id": 5, "op": "<", "count": 2},
+                    {"id": "c", "zone_id": "*", "class_id": 1, "op": ">", "count": 0}]}
+    new, n, gate = prune_zone_rules(ar, {"z1"})
+    assert n == 1 and gate and [r["id"] for r in new["rules"]] == ["b", "c"]
+    assert new["gate"]["zone_id"] == "*" and new["gate"]["class_id"] == 0 and new["enabled"]
+    assert ar["rules"][0]["id"] == "a" and ar["gate"]["zone_id"] == "z1"   # input untouched
+
+    new, n, gate = prune_zone_rules(ar, {"z1", "z2", "*"})               # "*" is not a zone
+    assert n == 2 and [r["id"] for r in new["rules"]] == ["c"]
+
+    only = dict(ar, rules=[ar["rules"][1]], gate={"mode": "always"})
+    new, n, gate = prune_zone_rules(only, {"z2"})
+    assert n == 1 and not gate and new["rules"] == [] and new["enabled"] is False
+
+    assert prune_zone_rules(ar, {"z9"})[1:] == (0, False)
+    assert prune_zone_rules(None, {"z1"}) == (None, 0, False)

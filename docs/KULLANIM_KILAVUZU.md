@@ -166,8 +166,9 @@ Kameraya özel bit girilmese bile işaretli PLC'nin ortak *Tetik (Detection)* ve
 4. Gerekirse başka bölgeler çizin, sonra **Kaydet**.
 
 - *Geri Al* son noktayı, *Çizimi Temizle* henüz eklenmemiş çizimi siler.
-- *Seçili Bölgeyi Sil* listedeki bölgeyi kaldırır. Bölge bir alarm kuralında kullanılıyorsa uyarı verilir;
-  silinen bölgeye bağlı kural artık alarm üretmez.
+- *Seçili Bölgeyi Sil* listedeki bölgeyi kaldırır. Bölge alarm kurallarında kullanılıyorsa onay istenir ve
+  **Kaydet**'e basınca o bölgeyi kullanan kurallar da silinir (İptal edilirse hiçbir şey değişmez). Ana parça koşulu
+  o bölgedeyse *Tüm bölgeler / tüm görüntü* olur; hiç kural kalmazsa alarm kuralları kapanır.
 - Bölge tanımlıysa yalnızca bölge içindeki nesneler (nesne merkezi bölgedeyse) dikkate alınır. Bir nesne
   üst üste binen birden çok bölgedeyse her birinde sayılır.
 - Kamera çalışmıyorsa editör "Görüntü alınamadı" mesajı gösterir; önce kamerayı başlatın.
