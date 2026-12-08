@@ -113,7 +113,7 @@ Ayarların, görsellerin ve kayıtların tutulduğu klasör: **Windows** `%APPDA
 **Sınıf seçimi**: **Seç…** butonu modelin sınıflarını listeler. Arama kutusu ad veya ID ile süzer; **Tümünü Seç**
 listede görünen (aramada bulunan) sınıfların hepsini işaretler, **Seçimi Temizle** tüm işaretleri kaldırır.
 
-![Sınıf seçimi](images/sinif_secimi.png)
+<img src="images/sinif_secimi.png" alt="Sınıf seçimi" width="330">
 
 **Özel model ve OpenVINO dönüşümü**
 
