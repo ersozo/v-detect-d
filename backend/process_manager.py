@@ -9,10 +9,12 @@ import logging
 import os
 import multiprocessing
 import re
+import threading
 from queue import Empty
 
 from alarm_rules import effective_detect_classes, rules_enabled
 from camera_process import CameraProcess
+from image_io import recover_staged_videos
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +36,9 @@ class ProcessManager:
         self.stop_events: dict[str, multiprocessing.Event] = {}
         self._camera_configs: dict[str, dict] = {}
         self._req_counter = 0
+        # Videos a stopped camera could not move out of the ASCII staging
+        # folder (Windows, non-ASCII capture path): finish them now.
+        threading.Thread(target=recover_staged_videos, name="video-recover", daemon=True).start()
 
     # ------------------------------------------------------------------
     # Lifecycle

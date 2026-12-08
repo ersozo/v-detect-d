@@ -21,7 +21,7 @@ from queue import Empty, Full
 
 import cv2
 import numpy as np
-from image_io import imwrite
+from image_io import VideoWriter, imwrite
 from translations import translate_label
 from zone_colors import hex_to_bgr, zone_color
 
@@ -31,6 +31,7 @@ from zone_colors import hex_to_bgr, zone_color
 BBOX_COLOR = (0, 255, 255)
 ROI_COLOR = (0, 255, 0)
 JPEG_QUALITY = [cv2.IMWRITE_JPEG_QUALITY, 75]
+VIDEO_RETRY_S = 30  # wait before reopening a video file that failed to open
 
 
 def _put_leaky(q: multiprocessing.Queue, item: object) -> None:
@@ -306,6 +307,7 @@ class CameraProcess(multiprocessing.Process):
         os.makedirs(self.img_path, exist_ok=True)
         # Log a failing save once, not every second
         snapshot_failed = raw_failed = False
+        video_retry_at = 0.0
 
         if self.data_collection and self.data_collection.get("enabled"):
             self._start_new_session()
@@ -465,7 +467,7 @@ class CameraProcess(multiprocessing.Process):
                             raw_failed = True
 
                 elif mode == "video":
-                    if self.video_writer is None:
+                    if self.video_writer is None and time.time() >= video_retry_at:
                         # Initialize VideoWriter
                         ts_ms = int(time.time() * 1000)
                         # Switch to AVI/XVID for better stability on Windows
@@ -478,12 +480,18 @@ class CameraProcess(multiprocessing.Process):
                         if fps is None or fps <= 0 or fps > 120:
                             fps = 20.0
 
-                        self.video_writer = cv2.VideoWriter(v_path, fourcc, fps, (w, h))
+                        self.video_writer = VideoWriter(v_path, fourcc, fps, (w, h))
                         if not self.video_writer.isOpened():
-                            if self.log: self.log.error("Failed to open VideoWriter for path: %s", v_path)
+                            # Retry later instead of on every frame (log spam)
+                            log.error("Failed to open VideoWriter for path: %s (retrying in %ds)",
+                                      self.video_writer.target, VIDEO_RETRY_S)
                             self.video_writer = None
+                            video_retry_at = time.time() + VIDEO_RETRY_S
                         else:
-                            if self.log: self.log.info("Started video recording: %s at %d FPS (%dx%d)", v_path, fps, w, h)
+                            via = ("" if self.video_writer.target == v_path
+                                   else f" (via {self.video_writer.target})")
+                            log.info("Started video recording: %s%s at %d FPS (%dx%d)",
+                                     v_path, via, fps, w, h)
 
                     if self.video_writer:
                         self.video_writer.write(frame)
