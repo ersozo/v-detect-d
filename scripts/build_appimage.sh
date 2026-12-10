@@ -104,6 +104,12 @@ echo "[*] Running linuxdeploy to generate AppImage..."
 export VERSION=$(grep "VERSION =" backend/version.py | cut -d '"' -f 2 | head -n 1)
 if [ -z "$VERSION" ]; then VERSION="2.0.0"; fi
 
+OUTPUT_NAME="V-Detect-${VERSION}-x86_64.AppImage"
+rm -f "$OUTPUT_NAME"
+
+# APPIMAGE_EXTRACT_AND_RUN: run linuxdeploy (itself an AppImage) without FUSE.
+# LDAI_OUTPUT (OUTPUT for older appimage plugins): fixed output file name.
+APPIMAGE_EXTRACT_AND_RUN=1 LDAI_OUTPUT="$OUTPUT_NAME" OUTPUT="$OUTPUT_NAME" \
 ./linuxdeploy-x86_64.AppImage \
     --appdir "$APPDIR" \
     --executable "$APPDIR/usr/bin/VDetect" \
@@ -111,6 +117,16 @@ if [ -z "$VERSION" ]; then VERSION="2.0.0"; fi
     --icon-file "$PROJECT_ROOT/vdetect.png" \
     --output appimage
 
+if [ ! -f "$OUTPUT_NAME" ]; then
+    echo "[!] linuxdeploy did not produce $OUTPUT_NAME. Check the output above."
+    exit 1
+fi
+chmod +x "$OUTPUT_NAME"
+
 echo ""
 echo "[OK] Build complete!"
-ls -lh *.AppImage
+ls -lh "$OUTPUT_NAME"
+if ! ldconfig -p 2>/dev/null | grep -q "libfuse.so.2"; then
+    echo "[!] libfuse2 is not installed: the AppImage will not start on this machine."
+    echo "    Ubuntu 24.04+: sudo apt install -y libfuse2t64   (22.04: libfuse2)"
+fi

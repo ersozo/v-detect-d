@@ -6,7 +6,7 @@ Follow these steps to create a portable AppImage of V-Detect from your Ubuntu sy
 Open your terminal and install the necessary system dependencies:
 ```bash
 sudo apt update
-sudo apt install -y python3-venv python3-pip libgl1 libglib2.0-0 file libfuse2 wget \
+sudo apt install -y python3-venv python3-pip libgl1 libglib2.0-0 file wget \
     libxkbcommon-x11-0 libxcb-image0 libxcb-icccm4 libxcb-keysyms1 libxcb-render-util0 libxcb-cursor0
 ```
 The `libxcb-*` / `libxkbcommon-x11` packages are what Qt's X11 (xcb) plugin needs. If
@@ -14,8 +14,14 @@ they are missing, PyInstaller prints `WARNING: Library not found: could not reso
 'libxkbcommon-x11.so.0'` (and similar) and the AppImage depends on them being installed
 on every target machine.
 
+FUSE, needed to *run* any AppImage (the build itself does not need it):
+```bash
+sudo apt install -y libfuse2t64   # Ubuntu 24.04 and newer
+sudo apt install -y libfuse2      # Ubuntu 22.04
+```
+
 > [!CAUTION]
-> **Safety Warning:** On newer versions of Ubuntu (22.04+), **DO NOT** install the package named `fuse`. Only install `libfuse2`. Installing the `fuse` package can uninstall your desktop environment's file system components.
+> **Safety Warning:** On newer versions of Ubuntu (22.04+), **DO NOT** install the package named `fuse`. Only install `libfuse2t64` / `libfuse2`. Installing the `fuse` package can uninstall your desktop environment's file system components.
 
 ## 2. Using the Build Script
 I have provided an automation script in `scripts/build_appimage.sh`. 
@@ -91,6 +97,11 @@ AppImage on another machine: install the X11 libraries there:
 ```bash
 sudo apt install -y libxkbcommon-x11-0 libxcb-image0 libxcb-icccm4 libxcb-keysyms1 libxcb-render-util0 libxcb-cursor0
 ```
+
+**`Cannot mount AppImage, please check your FUSE setup`**: libfuse2 is missing on
+that machine; install `libfuse2t64` (24.04+) or `libfuse2` (22.04) as in section 1.
+Without installing anything, `./V-Detect-….AppImage --appimage-extract-and-run` also
+starts it (slower: unpacks to /tmp on every start).
 
 ## 5. Changing the Icon
 The icon lives in two files that must show the same image:
