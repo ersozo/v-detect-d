@@ -56,6 +56,20 @@ Run the script from the **project root**:
 ./scripts/build_appimage.sh
 ```
 
+### Building in Docker (recommended for distribution)
+An AppImage only runs on the Ubuntu release it was built on or newer. To get one
+file that runs on **Ubuntu 22.04 and every newer release**, build inside an
+Ubuntu 22.04 container. The host needs only Docker (x86_64); no Python, `.venv`,
+FUSE or the libraries from section 1:
+```bash
+sudo apt install -y docker.io && sudo usermod -aG docker $USER   # once; log out and in
+bash scripts/build_appimage_docker.sh
+```
+The models must already be in `data/models/` (see above). The first run prepares
+the build image (several minutes, ~3-4 GB); later runs take as long as a normal
+build. The AppImage lands in the project root as usual. The X11 libraries are
+installed in the image, so they are bundled and target machines only need FUSE.
+
 ### What the Script Does:
 1.  **Detects Virtual Environment**: Activates `.venv` if present (create it and `pip install -r requirements-dev.txt` first).
 2.  **Builds with PyInstaller**: Generates a Linux executable bundle in `dist/VDetect`.
@@ -124,4 +138,4 @@ Linux re-run `--install-menu` so the menu picks up the new icon (some desktops o
 refresh it after logging out and in).
 
 ---
-**Note:** If you are building on a very new version of Ubuntu (e.g., 24.04), the resulting AppImage may not run on older versions (e.g., 20.04) due to higher GLIBC versions. For maximum compatibility, build on the oldest Ubuntu version you intend to support (e.g., Ubuntu 20.04 or 22.04 LTS).
+**Note:** If you are building on a very new version of Ubuntu (e.g., 24.04), the resulting AppImage may not run on older versions (e.g., 22.04) due to higher GLIBC versions. Build on the oldest Ubuntu version you intend to support, or use the Docker build above (Ubuntu 22.04).

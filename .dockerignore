@@ -1,0 +1,4 @@
+# scripts/appimage.Dockerfile only needs requirements.txt; the project itself
+# is mounted at run time (scripts/build_appimage_docker.sh).
+*
+!requirements.txt

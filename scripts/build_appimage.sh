@@ -30,7 +30,11 @@ SCRIPTS_DIR="$PROJECT_ROOT/scripts"
 # done
 
 # 3. Virtual Environment Detection
-if [ -d ".venv" ]; then
+# An already active environment wins (the Docker build's /opt/venv: the
+# mounted project's .venv belongs to the host and cannot run there).
+if [ -n "$VIRTUAL_ENV" ]; then
+    echo "[*] Using active virtual environment: $VIRTUAL_ENV"
+elif [ -d ".venv" ]; then
     echo "[*] Using existing virtual environment: .venv"
     source .venv/bin/activate
 # elif [ -d ".venv_linux" ]; then
@@ -126,7 +130,8 @@ chmod +x "$OUTPUT_NAME"
 echo ""
 echo "[OK] Build complete!"
 ls -lh "$OUTPUT_NAME"
-if ! ldconfig -p 2>/dev/null | grep -q "libfuse.so.2"; then
+# (not in the Docker build: the AppImage runs on the host, not in the container)
+if [ ! -f /.dockerenv ] && ! ldconfig -p 2>/dev/null | grep -q "libfuse.so.2"; then
     echo "[!] libfuse2 is not installed: the AppImage will not start on this machine."
     echo "    Ubuntu 24.04+: sudo apt install -y libfuse2t64   (22.04: libfuse2)"
 fi
