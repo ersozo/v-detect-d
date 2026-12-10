@@ -37,11 +37,12 @@ chmod +x scripts/build_appimage.sh
 exported before building (the build stops otherwise). Run once inside the
 project's virtual environment (with `requirements-dev.txt` installed):
 ```bash
-python scripts/prepare_models.py        # yolo26n; add sizes e.g. "n s"
-python scripts/prepare_models.py data/models/best.pt data/models/rivet.pt   # custom models
+python scripts/prepare_models.py        # yolo26n + every .pt in data/models
+python scripts/prepare_models.py n s    # only the given sizes / .pt paths
 ```
-Custom `.pt` files are converted only when passed as arguments; without
-arguments only `yolo26n` is prepared.
+Put custom `.pt` files into `data/models/` first. Every export in `data/models/`
+is bundled into the AppImage; the script lists them at the end, so delete the
+ones you do not want to ship before building.
 
 **No PyTorch on the build machine:** `.onnx` files are platform-independent.
 Export them on another machine (e.g. a Mac with the dev requirements), copy

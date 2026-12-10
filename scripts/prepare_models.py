@@ -5,8 +5,8 @@ development machine with the dev requirements installed
 (``pip install -r requirements-dev.txt``).  Official sizes are downloaded
 into data/models; custom .pt files are exported next to the .pt file:
 
-    python scripts/prepare_models.py                 # yolo26n
-    python scripts/prepare_models.py n s             # yolo26n + yolo26s
+    python scripts/prepare_models.py                 # yolo26n + every .pt in data/models
+    python scripts/prepare_models.py n s             # only yolo26n + yolo26s
     python scripts/prepare_models.py path/to/best.pt # custom model
     python scripts/prepare_models.py best.pt --format both
 
@@ -15,6 +15,10 @@ app prefers there, see backend/model_paths.py).  Copy the resulting
 ``best_openvino_model`` folder (or ``best.onnx``) into the app's model
 folder and enter "best" in the camera's "Özel Model" field; the .pt file is
 not needed on the target machine.
+
+Every export in data/models is bundled into the installer / AppImage, so
+delete the exports you do not want to ship before building (the list is
+printed at the end).
 """
 
 import argparse
@@ -38,10 +42,33 @@ def _mark_complete(target: str) -> None:
         f.write("ok\n")
 
 
+def default_models(models_dir: str = MODELS_DIR) -> list[str]:
+    """No arguments: yolo26n plus every .pt in *models_dir* (official ones by size)."""
+    items = ["n"]
+    names = sorted(os.listdir(models_dir)) if os.path.isdir(models_dir) else []
+    for f in names:
+        if not f.lower().endswith(".pt"):
+            continue
+        stem = f[:-3]
+        size = stem[len("yolo26"):] if stem.startswith("yolo26") else None
+        item = size if size in SIZES else os.path.join(models_dir, f)
+        if item not in items:
+            items.append(item)
+    return items
+
+
+def bundled_exports(models_dir: str = MODELS_DIR) -> list[str]:
+    """The exports vdetect.spec bundles (same filter)."""
+    if not os.path.isdir(models_dir):
+        return []
+    return sorted(f for f in os.listdir(models_dir) if f.endswith(("_openvino_model", ".onnx")))
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("models", nargs="*", default=["n"],
-                    help="sizes (n s m l x) and/or paths to custom .pt files")
+    ap.add_argument("models", nargs="*",
+                    help="sizes (n s m l x) and/or paths to custom .pt files "
+                         "(default: yolo26n + every .pt in data/models)")
     ap.add_argument("--format", choices=["openvino", "onnx", "both"],
                     default="openvino" if sys.platform == "win32" else "onnx")
     args = ap.parse_args(argv)
@@ -54,9 +81,10 @@ def main(argv: list[str]) -> int:
     from model_paths import is_usable
 
     formats = ["openvino", "onnx"] if args.format == "both" else [args.format]
+    models = args.models or default_models()
 
     failed = 0
-    for item in args.models:
+    for item in models:
         if item in SIZES:
             os.makedirs(MODELS_DIR, exist_ok=True)
             pt = os.path.join(MODELS_DIR, f"yolo26{item}.pt")
@@ -92,6 +120,11 @@ def main(argv: list[str]) -> int:
 
     if not failed:
         print("\nAll models ready.")
+    exports = bundled_exports()
+    if exports:
+        print("\nBundled into the installer / AppImage (delete what you do not want to ship):")
+        for f in exports:
+            print(f"  data/models/{f}")
     return 1 if failed else 0
 
 

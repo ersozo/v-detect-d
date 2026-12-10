@@ -127,11 +127,13 @@ listede görünen (aramada bulunan) sınıfların hepsini işaretler, **Seçimi 
 **Özel model ve OpenVINO dönüşümü**
 
 - Uygulama PyTorch (`.pt`) modellerini doğrudan yüklemez; model önce OpenVINO'ya (Windows) veya ONNX'e (Linux)
-  dönüştürülür. Dönüşüm, geliştirme ortamı kurulu bir bilgisayarda yapılır:
-  `python scripts/prepare_models.py yol/best.pt` (her iki biçim için `--format both`).
-- Komut yalnızca kendisine verilen `.pt` dosyalarını dönüştürür; birden fazla model için hepsini yazın:
-  `python scripts/prepare_models.py data/models/best.pt data/models/rivet.pt`. Argümansız çalıştırılırsa yalnızca
-  `yolo26n` hazırlanır, klasördeki diğer `.pt` dosyalarına dokunulmaz.
+  dönüştürülür. Dönüşüm, geliştirme ortamı kurulu bir bilgisayarda yapılır: `.pt` dosyalarını projenin
+  `data/models` klasörüne koyup `python scripts/prepare_models.py` çalıştırın (her iki biçim için `--format both`).
+- Argümansız komut `yolo26n` ile birlikte `data/models` içindeki **bütün** `.pt` dosyalarını dönüştürür; daha önce
+  dönüştürülmüş olanlar atlanır. Başka bir klasördeki modeli ya da yalnızca belirli modelleri dönüştürmek için
+  dosyaları yazın: `python scripts/prepare_models.py yol/best.pt`.
+- Komut sonunda kurulum paketine girecek modelleri listeler: `data/models` içindeki her dönüştürülmüş model pakete
+  gömülür. Göndermek istemediklerinizi paketi derlemeden önce silin.
 - ONNX dosyası işletim sisteminden bağımsızdır: dönüşüm başka bir bilgisayarda (ör. Mac) yapılıp `.onnx` dosyası
   Linux'a taşınabilir. Böylece paketi derleyen bilgisayara PyTorch kurmak gerekmez.
 - Oluşan `best_openvino_model` klasörünü **içindeki bütün dosyalarla** (`.xml`, `.bin`, `metadata.yaml`) veya

@@ -29,7 +29,7 @@ cd v-detect-d
 python -m venv .venv
 # Windows: .venv\Scripts\activate      Linux/macOS: source .venv/bin/activate
 pip install -r requirements-dev.txt   # runtime + model conversion, build, tests
-python scripts/prepare_models.py      # export yolo26n (the app loads only exported models)
+python scripts/prepare_models.py      # export yolo26n + every .pt in data/models (the app loads only exported models)
 
 python desktop/main.py              # add --fullscreen for kiosk mode
 ```
