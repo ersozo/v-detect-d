@@ -130,8 +130,10 @@ chmod +x "$OUTPUT_NAME"
 echo ""
 echo "[OK] Build complete!"
 ls -lh "$OUTPUT_NAME"
-# (not in the Docker build: the AppImage runs on the host, not in the container)
-if [ ! -f /.dockerenv ] && ! ldconfig -p 2>/dev/null | grep -q "libfuse.so.2"; then
-    echo "[!] libfuse2 is not installed: the AppImage will not start on this machine."
-    echo "    Ubuntu 24.04+: sudo apt install -y libfuse2t64   (22.04: libfuse2)"
+# The AppImage runtime is static (libfuse built in) and only needs a fusermount
+# binary, which Ubuntu desktops ship (fuse3). Not checked in the Docker build:
+# the AppImage runs on the host, not in the container.
+if [ ! -f /.dockerenv ] && ! command -v fusermount3 &> /dev/null && ! command -v fusermount &> /dev/null; then
+    echo "[!] fusermount not found: the AppImage will not start on this machine."
+    echo "    sudo apt install -y fuse3   (or run it with --appimage-extract-and-run)"
 fi

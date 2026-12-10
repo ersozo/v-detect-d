@@ -14,14 +14,13 @@ they are missing, PyInstaller prints `WARNING: Library not found: could not reso
 'libxkbcommon-x11.so.0'` (and similar) and the AppImage depends on them being installed
 on every target machine.
 
-FUSE, needed to *run* any AppImage (the build itself does not need it):
-```bash
-sudo apt install -y libfuse2t64   # Ubuntu 24.04 and newer
-sudo apt install -y libfuse2      # Ubuntu 22.04
-```
+FUSE: neither the build nor the V-Detect AppImage needs `libfuse2`. The AppImage
+uses the static runtime (libfuse built in) and only needs the `fusermount` command
+from `fuse3`, which Ubuntu desktops (22.04+) ship. On a minimal install:
+`sudo apt install -y fuse3`.
 
 > [!CAUTION]
-> **Safety Warning:** On newer versions of Ubuntu (22.04+), **DO NOT** install the package named `fuse`. Only install `libfuse2t64` / `libfuse2`. Installing the `fuse` package can uninstall your desktop environment's file system components.
+> **Safety Warning:** On Ubuntu 22.04+, **DO NOT** install the package named `fuse` (FUSE 2): it replaces `fuse3` and can uninstall your desktop environment's file system components.
 
 ## 2. Using the Build Script
 I have provided an automation script in `scripts/build_appimage.sh`. 
@@ -68,7 +67,8 @@ bash scripts/build_appimage_docker.sh
 The models must already be in `data/models/` (see above). The first run prepares
 the build image (several minutes, ~3-4 GB); later runs take as long as a normal
 build. The AppImage lands in the project root as usual. The X11 libraries are
-installed in the image, so they are bundled and target machines only need FUSE.
+installed in the image, so they are bundled; target machines need nothing extra
+(a minimal, non-desktop install needs `fuse3`).
 
 ### What the Script Does:
 1.  **Detects Virtual Environment**: Activates `.venv` if present (create it and `pip install -r requirements-dev.txt` first).
@@ -113,9 +113,8 @@ AppImage on another machine: install the X11 libraries there:
 sudo apt install -y libxkbcommon-x11-0 libxcb-image0 libxcb-icccm4 libxcb-keysyms1 libxcb-render-util0 libxcb-cursor0
 ```
 
-**`Cannot mount AppImage, please check your FUSE setup`**: libfuse2 is missing on
-that machine; install `libfuse2t64` (24.04+) or `libfuse2` (22.04) as in section 1.
-Without installing anything, `./V-Detect-….AppImage --appimage-extract-and-run` also
+**`No suitable fusermount binary found`** (or `Cannot mount AppImage`): that
+machine has no `fusermount`; `sudo apt install -y fuse3`. Without installing anything, `./V-Detect-….AppImage --appimage-extract-and-run` also
 starts it (slower: unpacks to /tmp on every start).
 
 ## 5. Changing the Icon
