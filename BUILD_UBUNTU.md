@@ -6,8 +6,13 @@ Follow these steps to create a portable AppImage of V-Detect from your Ubuntu sy
 Open your terminal and install the necessary system dependencies:
 ```bash
 sudo apt update
-sudo apt install -y python3-venv python3-pip libgl1 libglib2.0-0 file libfuse2 wget imagemagick
+sudo apt install -y python3-venv python3-pip libgl1 libglib2.0-0 file libfuse2 wget \
+    libxkbcommon-x11-0 libxcb-image0 libxcb-icccm4 libxcb-keysyms1 libxcb-render-util0 libxcb-cursor0
 ```
+The `libxcb-*` / `libxkbcommon-x11` packages are what Qt's X11 (xcb) plugin needs. If
+they are missing, PyInstaller prints `WARNING: Library not found: could not resolve
+'libxkbcommon-x11.so.0'` (and similar) and the AppImage depends on them being installed
+on every target machine.
 
 > [!CAUTION]
 > **Safety Warning:** On newer versions of Ubuntu (22.04+), **DO NOT** install the package named `fuse`. Only install `libfuse2`. Installing the `fuse` package can uninstall your desktop environment's file system components.
@@ -49,7 +54,7 @@ Run the script from the **project root**:
 2.  **Builds with PyInstaller**: Generates a Linux executable bundle in `dist/VDetect`.
 3.  **Packages as AppImage**:
     - Downloads `linuxdeploy`.
-    - Converts `desktop/ui/assets/icon.ico` to a PNG icon.
+    - Uses `desktop/ui/assets/icon.png` (256x256) as the AppImage icon.
     - Packages everything into a single `.AppImage` file.
 
 ## 3. Deployment
@@ -78,6 +83,33 @@ when you ran the command (re-run it after moving the file).
 
 > [!TIP]
 > **Using uv?** The script automatically detects your `.venv` folder. Just make sure you are in the project root before running `./scripts/build_appimage.sh`.
+
+## 4. Troubleshooting
+
+**`qt.qpa.plugin: Could not load the Qt platform plugin "xcb"`** when starting the
+AppImage on another machine: install the X11 libraries there:
+```bash
+sudo apt install -y libxkbcommon-x11-0 libxcb-image0 libxcb-icccm4 libxcb-keysyms1 libxcb-render-util0 libxcb-cursor0
+```
+
+## 5. Changing the Icon
+The icon lives in two files that must show the same image:
+
+| File | Used by |
+|---|---|
+| `desktop/ui/assets/icon.ico` | Windows: `VDetect.exe`, installer, Start menu / desktop shortcuts |
+| `desktop/ui/assets/icon.png` | Linux: AppImage icon, application menu (`--install-menu`) |
+
+Replace `icon.ico` (multi-size, including 256x256), then regenerate the PNG from it
+inside the project's virtual environment:
+```bash
+python -c "from PySide6.QtGui import QImageReader as R; r=R('desktop/ui/assets/icon.ico'); \
+imgs=[(r.jumpToImage(i), r.read())[1] for i in range(r.imageCount())]; \
+max(imgs, key=lambda m: m.width()).save('desktop/ui/assets/icon.png')"
+```
+The PNG must be square; 256x256 is the safe size for linuxdeploy. Rebuild, then on
+Linux re-run `--install-menu` so the menu picks up the new icon (some desktops only
+refresh it after logging out and in).
 
 ---
 **Note:** If you are building on a very new version of Ubuntu (e.g., 24.04), the resulting AppImage may not run on older versions (e.g., 20.04) due to higher GLIBC versions. For maximum compatibility, build on the oldest Ubuntu version you intend to support (e.g., Ubuntu 20.04 or 22.04 LTS).

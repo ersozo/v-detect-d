@@ -80,26 +80,15 @@ cp -r "$DIST_DIR"/* "$APPDIR/usr/bin/"
 
 # 6. Icons & Desktop File
 echo "[*] Handling icon and desktop file..."
-# ImageMagick 7 ships 'magick'; 6 (Ubuntu default) ships 'convert'
-if command -v magick &> /dev/null; then
-    IM="magick"
-elif command -v convert &> /dev/null; then
-    IM="convert"
-else
-    echo "[!] ImageMagick not found. Install it: sudo apt install -y imagemagick"
+# 256x256 PNG kept in git next to icon.ico (no ImageMagick: some builds of
+# ImageMagick 7 cannot decode .ico). linuxdeploy names the icon after the file,
+# which must match Icon=vdetect in vdetect.desktop.
+ICON_SRC="desktop/ui/assets/icon.png"
+if [ ! -f "$ICON_SRC" ]; then
+    echo "[!] $ICON_SRC not found."
     exit 1
 fi
-
-if [ -f "desktop/ui/assets/icon.ico" ]; then
-    echo "    Converting .ico to .png..."
-    $IM "desktop/ui/assets/icon.ico[0]" "$PROJECT_ROOT/vdetect.png"
-fi
-
-if [ ! -f "vdetect.png" ]; then
-    echo "[!] Warning: vdetect.png not found and conversion failed."
-    echo "    Creating a dummy icon (this is not recommended for production)."
-    $IM -size 256x256 xc:blue "$PROJECT_ROOT/vdetect.png"
-fi
+cp "$ICON_SRC" "$PROJECT_ROOT/vdetect.png"
 
 # 7. Download LinuxDeploy
 echo "[*] Setting up linuxdeploy..."
