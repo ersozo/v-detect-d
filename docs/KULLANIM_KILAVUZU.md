@@ -24,7 +24,16 @@ operatör / bakım personeli içindir.
 ## 1. Kurulum ve ilk çalıştırma
 
 **Windows:** `VDetect_Setup.exe` ile kurun ve masaüstü / başlat menüsü kısayolundan çalıştırın.
-**Linux:** AppImage dosyasını çalıştırılabilir yapıp (`chmod +x`) çalıştırın.
+**Linux:** AppImage dosyasını kalıcı bir klasöre (ör. `~/Applications`) koyun, çalıştırılabilir yapıp (`chmod +x`)
+bir kez `--install-menu` ile çalıştırın; V-Detect ikonuyla uygulama menüsüne eklenir:
+
+```bash
+chmod +x V-Detect-2.0.0-x86_64.AppImage
+./V-Detect-2.0.0-x86_64.AppImage --install-menu     # kaldırmak için: --remove-menu
+```
+
+Menü kısayolu AppImage'ın o anki yerini kaydeder; dosyayı taşır ya da yeni sürümle değiştirirseniz komutu yeniden
+çalıştırın.
 
 İlk açılışta:
 

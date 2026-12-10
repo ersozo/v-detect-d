@@ -106,3 +106,41 @@ def test_windows_shortcut_script_quotes():
     assert r"$s.TargetPath = 'C:\Program Files\V-Detect\VDetect.exe'" in script
     assert "$s.Arguments = '--fullscreen'" in script
     assert r"$s.WorkingDirectory = 'C:\Program Files\V-Detect'" in script
+
+
+def test_install_menu_writes_windowed_entry_and_icon(tmp_path, monkeypatch):
+    monkeypatch.setattr(autostart.sys, "platform", "linux")
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "share"))
+    appdir = tmp_path / "mnt"
+    appdir.mkdir()
+    (appdir / "vdetect.png").write_bytes(b"PNG")
+    monkeypatch.setenv("APPDIR", str(appdir))
+    monkeypatch.setenv("APPIMAGE", "/opt/apps/V Detect.AppImage")
+
+    path, icon = autostart.install_menu()
+    text = open(path).read()
+    assert path == str(tmp_path / "share" / "applications" / "vdetect.desktop")
+    assert 'Exec="/opt/apps/V Detect.AppImage"\n' in text          # windowed: no --fullscreen
+    assert "Icon=vdetect" in text and "Categories=" in text
+    assert "X-GNOME-Autostart-enabled" not in text
+    assert icon == str(tmp_path / "share" / "icons" / "hicolor" / "256x256" / "apps" / "vdetect.png")
+    assert open(icon, "rb").read() == b"PNG"
+
+    assert autostart.remove_menu() == path
+    assert not os.path.exists(path) and not os.path.exists(icon)
+    assert autostart.remove_menu() is None
+
+
+def test_install_menu_without_icon(tmp_path, monkeypatch):
+    monkeypatch.setattr(autostart.sys, "platform", "linux")
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    monkeypatch.delenv("APPDIR", raising=False)
+    monkeypatch.setattr(autostart, "ROOT", str(tmp_path / "no-build"))
+    path, icon = autostart.install_menu("/opt/V-Detect.AppImage")
+    assert icon is None and os.path.isfile(path)
+
+
+def test_install_menu_linux_only(monkeypatch):
+    monkeypatch.setattr(autostart.sys, "platform", "win32")
+    with pytest.raises(RuntimeError):
+        autostart.install_menu()

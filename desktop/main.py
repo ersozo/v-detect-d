@@ -82,7 +82,26 @@ if __name__ == "__main__":
                         help="Start V-Detect full screen at login, then exit")
     parser.add_argument("--remove-autostart", action="store_true",
                         help="Remove the login autostart entry, then exit")
+    parser.add_argument("--install-menu", action="store_true",
+                        help="Linux: add V-Detect with its icon to the application menu, then exit")
+    parser.add_argument("--remove-menu", action="store_true",
+                        help="Linux: remove the application menu entry, then exit")
     args = parser.parse_args()
+
+    if args.install_menu or args.remove_menu:
+        from desktop import autostart
+        try:
+            if args.remove_menu:
+                path = autostart.remove_menu()
+                print(f"Menü kısayolu kaldırıldı: {path}" if path else "Menü kısayolu yok.")
+            else:
+                path, icon = autostart.install_menu()
+                print(f"Menü kısayolu eklendi: {path}")
+                print(f"İkon: {icon}" if icon else "Uyarı: ikon bulunamadı, menüde varsayılan ikon görünür.")
+            sys.exit(0)
+        except Exception as e:
+            print(f"Menü kısayolu hatası: {e}")
+            sys.exit(1)
 
     if args.install_autostart or args.remove_autostart:
         from desktop import autostart
@@ -121,6 +140,9 @@ if __name__ == "__main__":
     main_logging = setup_main_logging(LOGS_DIR)
 
     app = QApplication.instance() or QApplication(sys.argv)
+    # Wayland matches the window to vdetect.desktop (menu entry) by this name,
+    # so the dock shows the V-Detect icon
+    app.setDesktopFileName("vdetect")
     app.setQuitOnLastWindowClosed(False)
     
     # Run the qasync event loop integration

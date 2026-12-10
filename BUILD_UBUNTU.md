@@ -61,6 +61,14 @@ chmod +x V-Detect-2.0.0-x86_64.AppImage
 ./V-Detect-2.0.0-x86_64.AppImage
 ```
 
+### Add to the Application Menu (with icon)
+```bash
+mkdir -p ~/Applications && mv V-Detect-2.0.0-x86_64.AppImage ~/Applications/
+~/Applications/V-Detect-2.0.0-x86_64.AppImage --install-menu   # undo: --remove-menu
+```
+V-Detect then appears in the application menu (right-click → Add to Favorites to pin
+it to the dock). Like autostart, the entry stores the AppImage's absolute path.
+
 ### Start Automatically at Login (full screen)
 ```bash
 ./V-Detect-2.0.0-x86_64.AppImage --install-autostart   # undo: --remove-autostart

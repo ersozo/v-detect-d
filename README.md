@@ -56,7 +56,8 @@ stubs, and Qt runs offscreen.
 | Linux   | `./scripts/build_appimage.sh` — see [BUILD_UBUNTU.md](BUILD_UBUNTU.md) | `V-Detect-<version>-x86_64.AppImage` |
 
 Start full screen at login: `VDetect.exe --install-autostart` / `./V-Detect-….AppImage --install-autostart`
-(`--remove-autostart` to undo).
+(`--remove-autostart` to undo). Linux application menu with icon: `./V-Detect-….AppImage --install-menu`
+(`--remove-menu` to undo).
 
 ## Documentation
 
