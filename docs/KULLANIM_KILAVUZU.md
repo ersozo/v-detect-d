@@ -120,12 +120,18 @@ listede görünen (aramada bulunan) sınıfların hepsini işaretler, **Seçimi 
 - Uygulama PyTorch (`.pt`) modellerini doğrudan yüklemez; model önce OpenVINO'ya (Windows) veya ONNX'e (Linux)
   dönüştürülür. Dönüşüm, geliştirme ortamı kurulu bir bilgisayarda yapılır:
   `python scripts/prepare_models.py yol/best.pt` (her iki biçim için `--format both`).
+- Komut yalnızca kendisine verilen `.pt` dosyalarını dönüştürür; birden fazla model için hepsini yazın:
+  `python scripts/prepare_models.py data/models/best.pt data/models/rivet.pt`. Argümansız çalıştırılırsa yalnızca
+  `yolo26n` hazırlanır, klasördeki diğer `.pt` dosyalarına dokunulmaz.
+- ONNX dosyası işletim sisteminden bağımsızdır: dönüşüm başka bir bilgisayarda (ör. Mac) yapılıp `.onnx` dosyası
+  Linux'a taşınabilir. Böylece paketi derleyen bilgisayara PyTorch kurmak gerekmez.
 - Oluşan `best_openvino_model` klasörünü **içindeki bütün dosyalarla** (`.xml`, `.bin`, `metadata.yaml`) veya
   `best.onnx` dosyasını `models` klasörüne kopyalayın ve Özel Model alanına `best` yazın. `.pt` dosyasının hedef
   bilgisayarda olması gerekmez.
 - `metadata.yaml` sınıf isimlerini taşır. Eksikse model yine çalışır, ama sınıflar isim yerine ID ile girilir.
 - **Özel modeli kurulum paketine gömmek**: kurulumu hazırlayan bilgisayarda dönüştürülmüş modeli projenin
-  `data/models` klasörüne koyup paketi derleyin (`python scripts/build.py`). Model kurulumla gelir; hedef bilgisayarda
+  `data/models` klasörüne koyup paketi derleyin (Windows: `python scripts/build.py`, Linux:
+  `./scripts/build_appimage.sh`). Model kurulumla gelir; hedef bilgisayarda
   `models` klasörüne kopyalamak gerekmez. Veri klasöründeki `models` klasöründe aynı adda bir model varsa o kullanılır
   (sahada modeli güncellemek için).
 - Eski sürümde `best.pt` yazılmış kameralar, yanında dönüştürülmüş model varsa değişiklik yapmadan çalışmaya devam eder.

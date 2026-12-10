@@ -27,7 +27,16 @@ exported before building (the build stops otherwise). Run once inside the
 project's virtual environment (with `requirements-dev.txt` installed):
 ```bash
 python scripts/prepare_models.py        # yolo26n; add sizes e.g. "n s"
+python scripts/prepare_models.py data/models/best.pt data/models/rivet.pt   # custom models
 ```
+Custom `.pt` files are converted only when passed as arguments; without
+arguments only `yolo26n` is prepared.
+
+**No PyTorch on the build machine:** `.onnx` files are platform-independent.
+Export them on another machine (e.g. a Mac with the dev requirements), copy
+the `.onnx` files into `data/models/` here, and skip `prepare_models.py`.
+Then `.venv` only needs `pip install -r requirements.txt` (the build script
+installs PyInstaller itself).
 
 ### Running the Build
 Run the script from the **project root**:
