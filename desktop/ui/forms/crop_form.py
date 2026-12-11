@@ -201,12 +201,13 @@ class CropEditorDialog(QDialog):
         asyncio.create_task(do_fetch())
 
     def accept_crop(self):
+        """Save the selection; with no selection, save "no crop" (result_rect None)."""
         if self.canvas.start_point and self.canvas.end_point:
             r = QRectF(self.canvas.start_point, self.canvas.end_point).normalized()
             if r.width() < 16 or r.height() < 16:
                  QMessageBox.warning(self, "Hata", "Alan çok küçük.")
                  return
             self.result_rect = (int(r.x()), int(r.y()), int(r.width()), int(r.height()))
-            self.accept()
         else:
-            QMessageBox.warning(self, "Hata", "Alan seçilmedi.")
+            self.result_rect = None
+        self.accept()

@@ -154,7 +154,8 @@ listede görünen (aramada bulunan) sınıfların hepsini işaretler, **Seçimi 
 - **Alarm Flash Rengi**: alarmda kart arka plan rengi.
 - **Yüzleri Bulanıklaştır**: tespit edilen kişilerin baş bölgesini görüntüde bulanıklaştırır.
 - **Görüntü Kırpma (Gizlilik)**: ekranda ve kaydedilen görsellerde yalnızca seçilen alan görünür; tespit yine
-  tüm görüntüde yapılır. *Görsel Olarak Seç* ile fareyle alan seçebilirsiniz.
+  tüm görüntüde yapılır. *Görsel Olarak Seç* ile fareyle alan seçebilirsiniz. Seçim yapmadan (ya da
+  *Geri Dön / Temizle* ile seçimi silip) **Kaydet**'e basarsanız kırpma kaldırılır; **İptal** ayarı değiştirmeden kapatır.
 
 **PLC Ayarları** (kameraya ait çıkışlar)
 

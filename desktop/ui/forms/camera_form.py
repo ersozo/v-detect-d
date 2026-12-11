@@ -470,6 +470,11 @@ class CameraFormDialog(QDialog):
         cur = (self.crop_x_input.value(), self.crop_y_input.value(), self.crop_w_input.value(), self.crop_h_input.value())
         dialog = CropEditorDialog(self, camera_id=self.camera_id, current_rect=cur)
         if dialog.exec():
+            if dialog.result_rect is None:      # saved without a selection: no crop
+                for box in (self.crop_x_input, self.crop_y_input, self.crop_w_input, self.crop_h_input):
+                    box.setValue(0)
+                self.crop_enabled_check.setChecked(False)
+                return
             x, y, w, h = dialog.result_rect
             self.crop_x_input.setValue(x)
             self.crop_y_input.setValue(y)

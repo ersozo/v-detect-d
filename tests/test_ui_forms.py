@@ -505,3 +505,40 @@ def test_redraw_zone_keeps_id_name_colour_and_rules(ui, monkeypatch):
     assert saved["zones"][0]["id"] == "z_a" and len(saved["zones"][0]["points"]) == 4
     assert saved["alarm_rules"]["rules"] == [rule]          # rules untouched
     del ui.AppState.cameras["cam_r"]
+
+
+def test_crop_editor_save_without_selection_removes_crop(ui, monkeypatch):
+    from PySide6.QtCore import QPointF
+    from desktop.ui.forms import crop_form
+    from desktop.ui.forms.camera_form import CameraFormDialog
+    monkeypatch.setattr(crop_form.CropEditorDialog, "fetch_preview", lambda self: None)
+
+    # dialog: no selection -> closes with result None; a selection -> its rect
+    d = crop_form.CropEditorDialog(camera_id="cam_1", current_rect=(0, 0, 0, 0))
+    d.accept_crop()
+    assert d.result() == d.DialogCode.Accepted and d.result_rect is None
+    d = crop_form.CropEditorDialog(camera_id="cam_1", current_rect=(10, 20, 100, 50))
+    d.clear_selection()
+    d.accept_crop()
+    assert d.result_rect is None
+    d = crop_form.CropEditorDialog(camera_id="cam_1")
+    d.canvas.start_point, d.canvas.end_point = QPointF(110, 70), QPointF(10, 20)
+    d.accept_crop()
+    assert d.result_rect == (10, 20, 100, 50)
+
+    # camera form: saving "no crop" clears the values and the checkbox
+    f = CameraFormDialog(camera_id="cam_1")
+    f.crop_enabled_check.setChecked(True)
+    for box, v in ((f.crop_x_input, 10), (f.crop_y_input, 20), (f.crop_w_input, 100), (f.crop_h_input, 50)):
+        box.setValue(v)
+
+    class NoCrop:
+        def __init__(self, *a, **k):
+            self.result_rect = None
+
+        def exec(self):
+            return True
+    monkeypatch.setattr(crop_form, "CropEditorDialog", NoCrop)
+    f.open_crop_visualizer()
+    assert not f.crop_enabled_check.isChecked()
+    assert [b.value() for b in (f.crop_x_input, f.crop_y_input, f.crop_w_input, f.crop_h_input)] == [0, 0, 0, 0]
