@@ -133,6 +133,16 @@ a = Analysis(
     noarchive=False,
 )
 
+# Linux: use the target's own C++ runtime and GBM. Bundled copies from the
+# build system (older than the target's) are loaded first and break the
+# target's Mesa graphics driver: EGL fails, Qt falls back without OpenGL and
+# the camera views stay blank (seen on Ubuntu 24.04 with a 22.04 build).
+# Every supported target is the build system's release or newer, so its own
+# copies are new enough.
+if sys.platform.startswith('linux'):
+    _host_libs = ('libstdc++.so', 'libgcc_s.so', 'libgbm.so', 'libdrm.so')
+    a.binaries = [b for b in a.binaries if not os.path.basename(b[0]).startswith(_host_libs)]
+
 pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 
 exe = EXE(
