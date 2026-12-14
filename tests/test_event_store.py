@@ -59,3 +59,20 @@ def test_renames_legacy_person_columns(tmp_path):
     rows = es.query(only_detected=True)
     assert [r["obj_count"] for r in rows] == [2, 3]     # old row kept
     es.close()
+
+
+def test_snapshot_ts_round_trip_and_migration(tmp_path):
+    db = tmp_path / "old.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, camera_id TEXT NOT NULL,"
+                " is_detected INTEGER NOT NULL DEFAULT 0, obj_count INTEGER NOT NULL DEFAULT 0,"
+                " timestamp REAL NOT NULL, label TEXT, kind TEXT)")
+    con.execute("INSERT INTO events (camera_id, is_detected, timestamp) VALUES ('c', 1, ?)", (time.time(),))
+    con.commit(); con.close()
+    es = EventStore(str(db))
+    snap = 1_780_000_000.123456
+    es.log("c", True, 1, timestamp=time.time() + 1, kind="rule", snapshot_ts=snap)
+    rows = es.query(only_detected=True)
+    assert rows[0]["snapshot_ts"] == snap          # exact: names the snapshot file
+    assert rows[1]["snapshot_ts"] is None          # older row
+    es.close()

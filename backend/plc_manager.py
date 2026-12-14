@@ -277,7 +277,7 @@ class PLCManager:
 
         for camera_id in list(active_ids | set(self._alert_state.keys())):
             cam_cfg = self._cameras.get(camera_id) or {}
-            message, kind = None, "detection"
+            message, kind, event = None, "detection", None
 
             if camera_id not in active_ids:
                 # Camera stopped / deleted / being restarted: clear explicitly
@@ -324,6 +324,11 @@ class PLCManager:
             prev = self._alert_state.get(camera_id)
             if state != prev:
                 self._alert_state[camera_id] = state
+                # Capture time of the frame this decision's counts come from
+                snapshot_ts = (event or {}).get("frame_ts") if state else None
+                if snapshot_ts is not None:
+                    # Save exactly that frame, so the event and its image agree
+                    self._send_command(camera_id, {"cmd": "snapshot", "frame_ts": snapshot_ts})
                 if kind == "rule":
                     # Camera saves snapshots while a rule alarm is active
                     self._send_command(camera_id, {"cmd": "set_alarm", "active": state})
@@ -336,6 +341,7 @@ class PLCManager:
                         "count": 1 if state else 0,
                         "kind": kind,
                         "label": message or self._camera_labels.get(camera_id, "Nesne"),
+                        "snapshot_ts": snapshot_ts,
                     }
                     # Audit trail: one row per alarm state change (not per frame)
                     if self._event_store:
@@ -344,6 +350,7 @@ class PLCManager:
                                 camera_id=camera_id, is_detected=state,
                                 obj_count=alert["count"], timestamp=now,
                                 label=alert["label"] if state else None, kind=kind,
+                                snapshot_ts=snapshot_ts,
                             )
                         except Exception as e:
                             logger.error("Event store error: %s", e)

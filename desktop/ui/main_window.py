@@ -179,7 +179,8 @@ class MainWindow(QMainWindow):
 
     def add_event_item(self, event):
         item = self._event_item(event["camera_id"], event["timestamp"],
-                                event.get("label"), event.get("kind"))
+                                event.get("label"), event.get("kind"),
+                                event.get("snapshot_ts"))
         self.event_list.insertItem(0, item)
         if self.event_list.count() > 50:
             self.event_list.takeItem(self.event_list.count() - 1)
@@ -228,13 +229,20 @@ class MainWindow(QMainWindow):
         if str(data.get("kind") or "").startswith("fault"):
             return  # fault entries have no snapshot
         ts = data.get("ts")
+        snap_ts = data.get("snap_ts")
         cam_id = data.get("cam_id")
-        from backend.snapshots import find_snapshot
+        from backend.snapshots import find_snapshot, snapshot_path
 
         cam_cfg = AppState.cameras.get(cam_id)
         folders = [AppState.process_mgr.get_capture_dir(cam_id, cam_cfg)]
         folders.append(os.path.join(CAPTURES_DIR, cam_id))  # legacy: folder named by id
-        filepath = next((p for p in (find_snapshot(f, ts) for f in folders) if p), None)
+        if snap_ts is not None:
+            # The exact frame the event's counts come from
+            candidates = (snapshot_path(f, snap_ts) for f in folders)
+            filepath = next((p for p in candidates if os.path.exists(p)), None)
+        else:
+            # Older event: nearest snapshot in time
+            filepath = next((p for p in (find_snapshot(f, ts) for f in folders) if p), None)
 
         if filepath:
             QDesktopServices.openUrl(QUrl.fromLocalFile(filepath))
@@ -242,7 +250,7 @@ class MainWindow(QMainWindow):
             ts_str = QDateTime.fromSecsSinceEpoch(int(ts)).toString("dd.MM.yyyy HH:mm:ss")
             QMessageBox.warning(self, "Hata", f"{ts_str} anına ait görsel bulunamadı.")
 
-    def _event_item(self, camera_id, timestamp, label, kind):
+    def _event_item(self, camera_id, timestamp, label, kind, snapshot_ts=None):
         cam_name = AppState.cameras.get(camera_id, {}).get("name", camera_id)
         ts = QDateTime.fromSecsSinceEpoch(int(timestamp)).toString("HH:mm:ss")
         if kind == "rule":
@@ -255,7 +263,8 @@ class MainWindow(QMainWindow):
         else:
             text = f"[{ts}] {cam_name}\n{label or 'Nesne'} Tespit Edildi"
         item = QListWidgetItem(text)
-        item.setData(Qt.UserRole, {"ts": timestamp, "cam_id": camera_id, "kind": kind})
+        item.setData(Qt.UserRole, {"ts": timestamp, "cam_id": camera_id, "kind": kind,
+                                   "snap_ts": snapshot_ts})
         colors = {"fault": "#f59e0b", "fault_cleared": "#34d399"}
         item.setForeground(QColor(colors.get(kind, "#f87171")))
         return item
@@ -265,7 +274,8 @@ class MainWindow(QMainWindow):
         self.event_list.clear()
         for e in AppState.event_store.query(limit=50, only_detected=True):
             self.event_list.addItem(
-                self._event_item(e["camera_id"], e["timestamp"], e.get("label"), e.get("kind"))
+                self._event_item(e["camera_id"], e["timestamp"], e.get("label"),
+                                 e.get("kind"), e.get("snapshot_ts"))
             )
 
     def populate_cameras(self):

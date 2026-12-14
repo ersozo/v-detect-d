@@ -3,8 +3,10 @@
 One row is written per *state change* of a camera (alarm or fault on / off),
 with a label describing what triggered it.  Columns are class-neutral:
 ``is_detected`` = the alarm/fault became active (1) or cleared (0),
-``obj_count`` = number of objects involved, ``kind`` = detection / rule / fault.  Rows older than the retention
-period are deleted on start-up.
+``obj_count`` = number of objects involved, ``kind`` = detection / rule / fault,
+``snapshot_ts`` = capture time of the frame the alarm was decided on (names
+its snapshot file).  Rows older than the retention period are deleted on
+start-up.
 """
 
 import logging
@@ -23,7 +25,8 @@ CREATE TABLE IF NOT EXISTS events (
     obj_count   INTEGER NOT NULL DEFAULT 0,
     timestamp   REAL    NOT NULL,
     label       TEXT,
-    kind        TEXT
+    kind        TEXT,
+    snapshot_ts REAL
 );
 """
 
@@ -60,9 +63,9 @@ class EventStore:
                 logger.info("Event store: renamed column %s -> %s", old, new)
         cols = {r[1] for r in self._conn.execute("PRAGMA table_info(events)")}
         # Columns introduced later
-        for col in ("label", "kind"):
+        for col, typ in (("label", "TEXT"), ("kind", "TEXT"), ("snapshot_ts", "REAL")):
             if col not in cols:
-                self._conn.execute(f"ALTER TABLE events ADD COLUMN {col} TEXT")
+                self._conn.execute(f"ALTER TABLE events ADD COLUMN {col} {typ}")
         self._conn.commit()
         self.prune()
         logger.info("Event store ready: %s", self._db_path)
@@ -81,13 +84,14 @@ class EventStore:
 
     def log(self, camera_id: str, is_detected: bool, obj_count: int,
             timestamp: float | None = None, label: str | None = None,
-            kind: str | None = None) -> None:
+            kind: str | None = None, snapshot_ts: float | None = None) -> None:
         ts = timestamp or time.time()
         with self._lock:
             self._conn.execute(
-                "INSERT INTO events (camera_id, is_detected, obj_count, timestamp, label, kind) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                (camera_id, int(is_detected), obj_count, ts, label, kind),
+                "INSERT INTO events "
+                "(camera_id, is_detected, obj_count, timestamp, label, kind, snapshot_ts) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (camera_id, int(is_detected), obj_count, ts, label, kind, snapshot_ts),
             )
             self._conn.commit()
 
@@ -117,7 +121,7 @@ class EventStore:
             clauses.append("is_detected = 1")
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         sql = (
-            f"SELECT id, camera_id, is_detected, obj_count, timestamp, label, kind "
+            f"SELECT id, camera_id, is_detected, obj_count, timestamp, label, kind, snapshot_ts "
             f"FROM events {where} ORDER BY timestamp DESC LIMIT ? OFFSET ?"
         )
         with self._lock:
@@ -132,6 +136,7 @@ class EventStore:
                 "timestamp": r[4],
                 "label": r[5],
                 "kind": r[6],
+                "snapshot_ts": r[7],
             }
             for r in rows
         ]

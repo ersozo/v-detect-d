@@ -320,8 +320,9 @@ Kendi modelinizi eğitmek için ham görüntü toplar.
 
 ## 9. Kayıtlar: olaylar, görseller ve Log
 
-**Alarm görselleri**: alarm sürerken saniyede en fazla bir görsel kaydedilir:
-`captures/<kamera adı>/detections/<YY.AA.GG>/<zaman>.jpg`. *Son Tespitler*'de çift tıklama ile açılır.
+**Alarm görselleri**: alarm başladığında, alarm kararının verildiği kare kaydedilir; alarm sürerken
+saniyede en fazla bir görsel daha eklenir: `captures/<kamera adı>/detections/<YY.AA.GG>/<zaman>.jpg`.
+*Son Tespitler*'de çift tıklama, kayıttaki sayının ("görülen N") ait olduğu kareyi açar.
 
 **Olay geçmişi**: alarm ve arızaların başlangıç / bitişi `events.db` dosyasında tutulur (90 günden eskiler silinir).
 

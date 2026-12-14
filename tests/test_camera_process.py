@@ -90,6 +90,46 @@ def test_zone_class_counts_with_overlap(tmp_path, monkeypatch):
     assert not os.path.exists(os.path.join(str(tmp_path), "detections"))
 
 
+def test_snapshot_request_saves_the_exact_event_frame(tmp_path, monkeypatch):
+    monkeypatch.setitem(sys.modules, "capture", types.SimpleNamespace(RTSPCapture=FakeCap))
+    monkeypatch.setitem(sys.modules, "detector", types.SimpleNamespace(Detector=FakeDetector))
+    fq, eq, cq, rq = queue.Queue(1), queue.Queue(1), queue.Queue(), queue.Queue(1)
+    stop = threading.Event()
+    p = camera_process.CameraProcess(
+        "c1", "rtsp://x", "n", 0.5, 2, None, None, False, str(tmp_path),
+        fq, eq, cq, rq, stop, detect_classes=[3], rules_mode=True,
+    )
+    t = threading.Thread(target=p.run, daemon=True)
+    t.start()
+    try:
+        ev = eq.get(timeout=5)
+        assert ev["frame_ts"] is not None
+        time.sleep(0.2)   # later frames arrive meanwhile (frame_skip=2)
+        cq.put({"cmd": "snapshot", "frame_ts": ev["frame_ts"]})
+        from snapshots import snapshot_path
+        path = snapshot_path(str(tmp_path), ev["frame_ts"])
+        for _ in range(100):
+            if os.path.exists(path):
+                break
+            time.sleep(0.02)
+    finally:
+        stop.set()
+        t.join(5)
+
+    assert os.path.exists(path)
+    # only the requested frame (rules mode, no alarm active)
+    assert os.listdir(os.path.dirname(path)) == [os.path.basename(path)]
+    img = camera_process.cv2.imread(path)
+    assert img is not None and img.shape[:2] == (100, 100)
+
+
+def test_buffered_frame_lookup():
+    buf = [(10.0, b"a"), (10.1, b"b"), (10.2, b"c")]
+    assert camera_process._buffered_frame(buf, 10.1) == (10.1, b"b")
+    assert camera_process._buffered_frame(buf, 10.17) == (10.2, b"c")
+    assert camera_process._buffered_frame(buf, 12.0) is None
+
+
 def _bare_proc(resp_q, ctrl_q):
     p = camera_process.CameraProcess.__new__(camera_process.CameraProcess)
     p.control_queue, p.response_queue, p.jpeg_quality = ctrl_q, resp_q, 75

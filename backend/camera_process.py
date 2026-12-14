@@ -15,13 +15,13 @@ import multiprocessing
 import os
 import sys
 import time
-from collections import Counter
-from datetime import datetime
+from collections import Counter, deque
 from queue import Empty, Full
 
 import cv2
 import numpy as np
 from image_io import VideoWriter, imwrite
+from snapshots import write_snapshot
 from translations import translate_label
 from zone_colors import hex_to_bgr, zone_color
 
@@ -32,6 +32,9 @@ BBOX_COLOR = (0, 255, 255)
 ROI_COLOR = (0, 255, 0)
 JPEG_QUALITY = [cv2.IMWRITE_JPEG_QUALITY, 75]
 VIDEO_RETRY_S = 30  # wait before reopening a video file that failed to open
+# Annotated detection frames kept so the main process can ask for the exact
+# frame an alarm was decided on (it answers ~0.1–0.5 s later).
+SNAPSHOT_BUFFER_S = 3.0
 
 
 def _put_leaky(q: multiprocessing.Queue, item: object) -> None:
@@ -44,6 +47,19 @@ def _put_leaky(q: multiprocessing.Queue, item: object) -> None:
         q.put_nowait(item)
     except Full:
         pass
+
+
+def _buffered_frame(buffer, ts: float, slack: float = 0.5):
+    """The ``(frame_ts, jpeg)`` entry captured at *ts* (else the nearest
+    one within *slack* seconds), or None."""
+    best = None
+    for entry in buffer:
+        dt = abs(entry[0] - ts)
+        if dt == 0:
+            return entry
+        if dt <= slack and (best is None or dt < abs(best[0] - ts)):
+            best = entry
+    return best
 
 
 # OpenCV's Hershey fonts only have ASCII glyphs: Turkish letters would be
@@ -240,6 +256,8 @@ class CameraProcess(multiprocessing.Process):
         self.rules_mode = rules_mode
         self.log_queue = log_queue
         self.external_alarm = False
+        # frame_ts values whose snapshot the main process asked for
+        self.snapshot_requests: list[float] = []
         # IPC channels
         self.frame_queue = frame_queue
         self.event_queue = event_queue
@@ -316,6 +334,10 @@ class CameraProcess(multiprocessing.Process):
         last_detections: list[dict] = []
         detection_active = False
         last_save_ts = 0.0
+        # Capture time of the frame last_detections were found on; events
+        # carry it so a snapshot can be matched to the counts exactly.
+        last_detect_ts: float | None = None
+        snap_buffer: deque[tuple[float, bytes]] = deque()
 
         while not self.stop_event.is_set():
             # --- control commands (non-blocking) ---
@@ -331,6 +353,7 @@ class CameraProcess(multiprocessing.Process):
             if frame is None:
                 capture.reconnect()
                 continue
+            frame_ts = time.time()
 
             # --- detect (respecting frame_skip and data_collection) ---
             # Default behavior: Disable detection when collecting data to save CPU
@@ -344,8 +367,11 @@ class CameraProcess(multiprocessing.Process):
             if is_collecting:
                 last_detections = []
                 detection_active = False
+                last_detect_ts = None
+                snap_buffer.clear()
 
             if should_detect:
+                last_detect_ts = frame_ts
                 if zone_data:
                     all_bboxes = [z[4] for z in zone_data]
                     merged_bbox = _merge_bboxes(all_bboxes) if all_bboxes else None
@@ -398,6 +424,12 @@ class CameraProcess(multiprocessing.Process):
                 continue
             frame_bytes = jpeg.tobytes()
 
+            # Only detection frames: their boxes belong to the frame itself
+            if should_detect:
+                snap_buffer.append((frame_ts, frame_bytes))
+            while snap_buffer and frame_ts - snap_buffer[0][0] > SNAPSHOT_BUFFER_S:
+                snap_buffer.popleft()
+
             # --- publish (leaky queues — always latest, never backlog) ---
             detected_objs = [d for d in last_detections if d["in_roi"]]
             main_label = "Tespit"
@@ -421,6 +453,7 @@ class CameraProcess(multiprocessing.Process):
                     "count": len(detected_objs),
                     "label": main_label,
                     "timestamp": time.time(),
+                    "frame_ts": last_detect_ts,
                     # False when counts are meaningless (AI paused for data
                     # collection, model failed to load) -> rules must not fire
                     "evaluated": (not is_collecting) and detector.is_ready(),
@@ -432,21 +465,27 @@ class CameraProcess(multiprocessing.Process):
                 },
             )
 
-            # --- save capture (throttle to 1 per second) ---
+            # --- save captures ---
+            # 1) the exact frames alarm events were decided on
+            to_save = []
+            for req_ts in self.snapshot_requests:
+                hit = _buffered_frame(snap_buffer, req_ts)
+                if hit is None:
+                    log.warning("Snapshot frame %.3f no longer buffered", req_ts)
+                else:
+                    to_save.append(hit)
+            self.snapshot_requests.clear()
+            # 2) while the alarm lasts, one frame per second
             now = time.time()
             snapshot_trigger = self.external_alarm if self.rules_mode else detection_active
             if snapshot_trigger and should_detect and now - last_save_ts >= 1.0:
+                to_save.append((frame_ts, frame_bytes))
+            if to_save:
                 last_save_ts = now
-                date_str = datetime.fromtimestamp(now).strftime("%y.%m.%d")
-                save_dir = os.path.join(self.img_path, "detections", date_str)
-                snap_path = os.path.join(save_dir, f"{int(now)}.jpg")
-                try:
-                    os.makedirs(save_dir, exist_ok=True)
-                    saved = imwrite(snap_path, display)
-                except OSError:
-                    saved = False
+            for snap_ts, data in to_save:
+                saved = write_snapshot(self.img_path, snap_ts, data)
                 if not saved and not snapshot_failed:
-                    log.error("Could not save detection snapshot: %s", snap_path)
+                    log.error("Could not save detection snapshot in %s", self.img_path)
                 snapshot_failed = not saved
 
             if self.data_collection and self.data_collection.get("enabled") and self.current_session_dir:
@@ -584,6 +623,10 @@ class CameraProcess(multiprocessing.Process):
 
                 elif action == "set_alarm":
                     self.external_alarm = bool(cmd.get("active", False))
+
+                elif action == "snapshot":
+                    if cmd.get("frame_ts") is not None:
+                        self.snapshot_requests.append(float(cmd["frame_ts"]))
 
                 elif action == "update_quality":
                     if "quality" in cmd:

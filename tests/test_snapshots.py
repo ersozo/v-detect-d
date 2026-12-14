@@ -39,3 +39,25 @@ def test_legacy_flat_layout(tmp_path):
     ts = 1_780_000_000
     p = _touch(tmp_path, ts)
     assert find_snapshot(str(tmp_path), ts + 0.6) == p
+
+
+def test_write_and_locate_exact_frame(tmp_path):
+    from snapshots import snapshot_path, write_snapshot
+    ts = 1_780_000_000.123456
+    p = write_snapshot(str(tmp_path), ts, b"jpeg")
+    assert p == snapshot_path(str(tmp_path), ts)
+    assert os.path.basename(p) == "1780000000123.jpg"
+    assert open(p, "rb").read() == b"jpeg"
+    # the same frame is not written twice
+    assert write_snapshot(str(tmp_path), ts, b"other") == p
+    assert open(p, "rb").read() == b"jpeg"
+    assert not [n for n in os.listdir(os.path.dirname(p)) if n.endswith(".tmp")]
+
+
+def test_nearest_understands_millisecond_names(tmp_path):
+    from snapshots import write_snapshot
+    ts = 1_780_000_000.0
+    write_snapshot(str(tmp_path), ts + 0.9, b"a")
+    near = write_snapshot(str(tmp_path), ts + 0.2, b"b")
+    _touch(str(tmp_path / "detections" / _day(ts)), ts - 2)  # old whole-second name
+    assert find_snapshot(str(tmp_path), ts) == near

@@ -90,9 +90,12 @@ Zone assignment             a detection counts in EVERY zone containing its cent
   │
   ├─► annotate (boxes, zones, labels) → privacy crop → JPEG → frame_queue
   ├─► event → event_queue   {is_detected, all_counts, zone_counts, names,
-  │                          evaluated, model_ok, timestamp}
-  └─► snapshot (≤ 1/s)      legacy mode: while detecting
-                            rule mode:   while the main process reports a rule alarm
+  │                          evaluated, model_ok, timestamp, frame_ts}
+  ├─► buffer                annotated JPEGs of detection frames, last 3 s
+  └─► snapshot              the frame the main process asks for ("snapshot" frame_ts)
+                            + ≤ 1/s while the alarm lasts
+                              (legacy mode: while detecting; rule mode: while
+                               the main process reports a rule alarm)
 ```
 
 ### Alarm decision (main process, `PLCManager`, 10 Hz)
@@ -105,7 +108,8 @@ event_queues ──► per camera:
          rules       count(zone, class) <op> N   combined with AND / OR
          hold time   condition must persist hold_ms (default 1 s) to set/clear
    ├─ fault monitor  → no images / model not loaded / trigger unreadable (3 s hold)
-   ├─ on change      → UI callback, EventStore row, "set_alarm" to camera (snapshots)
+   ├─ on change      → UI callback, EventStore row, "set_alarm" to camera (snapshots);
+   │                   on alarm start also "snapshot" with the deciding event's frame_ts
    └─ PLC I/O        → read trigger bits, write lifebit / alarm / fault / rule bits
 ```
 
@@ -115,7 +119,7 @@ event_queues ──► per camera:
 | ---------------- | -------------- | ------------------------------------------------------------------------------------- |
 | `frame_queue`    | camera → UI    | Annotated JPEG bytes (leaky, latest only)                                             |
 | `event_queue`    | camera → main  | Detection state and per-zone/per-class counts (leaky, latest only)                    |
-| `control_queue`  | main → camera  | `update_config`, `set_zones`, `set_roi`, `clear_*`, `update_quality`, `update_data_collection`, `set_alarm`, `get_frame` |
+| `control_queue`  | main → camera  | `update_config`, `set_zones`, `set_roi`, `clear_*`, `update_quality`, `update_data_collection`, `set_alarm`, `snapshot`, `get_frame` |
 | `response_queue` | camera → main  | `(request_id, jpeg)` replies to `get_frame`; never blocks the camera, stale replies are discarded |
 
 The UI's `CameraWorker` looks its frame queue up again whenever it changes, so the feed recovers automatically when a camera
@@ -170,11 +174,15 @@ Per PLC instance, every cycle (10 Hz):
 
 One row per **state change** (alarm or fault on/off), not per frame. Columns are class-neutral:
 `camera_id`, `is_detected` (became active 1 / cleared 0), `obj_count`, `timestamp`, `label` (e.g. `Gövde: Vida < 4 (görülen 2)`),
-`kind` (`detection` / `rule` / `fault`). Rows older than 90 days are deleted at start-up. Older databases are migrated
+`kind` (`detection` / `rule` / `fault`), `snapshot_ts` (capture time of the frame the alarm was decided on). Rows older than 90 days are deleted at start-up. Older databases are migrated
 automatically (legacy `person_*` columns renamed, new columns added).
 
-Double-clicking an alarm in the sidebar opens the snapshot closest to the event time (±5 s) in
-`captures/<camera>/detections/<YY.MM.DD>/<unix-seconds>.jpg`.
+Snapshots are stored as `captures/<camera>/detections/<YY.MM.DD>/<unix-milliseconds>.jpg`, named after the
+capture time of the frame they show. Each event carries the capture time of the frame its counts come from
+(`frame_ts`); when an alarm starts the main process stores it as `snapshot_ts` and asks the camera to save exactly
+that frame, so the count in the event text and the boxes in the image always come from the same frame.
+Double-clicking an alarm in the sidebar opens that file; events without `snapshot_ts` (older versions) fall back to
+the snapshot closest to the event time (±5 s, whole-second names included).
 
 ## Logging (`logging_setup.py`, `log_window.py`)
 
@@ -240,7 +248,7 @@ backend/
 ├── plc_client.py           snap7 helpers: connect, read bits, read-modify-write outputs
 ├── process_manager.py      Camera process lifecycle, IPC, capture folders, health check
 ├── event_store.py          SQLite audit trail (state changes, retention, migrations)
-├── snapshots.py            Find the snapshot nearest to an event time
+├── snapshots.py            Snapshot file names; write / find an event's snapshot
 ├── logging_setup.py        Central logging: child→main queue, rotating file, UI buffer, masking
 ├── config.py               Paths and crash-safe JSON persistence
 ├── models.py               Pydantic models (cameras, zones, rules, PLCs)

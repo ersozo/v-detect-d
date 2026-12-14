@@ -277,3 +277,36 @@ def test_removed_fault_bits_cleared_once():
     pm.set_cameras({"c1": {"plc_outputs": [{"plc_id": "p1", "byte_idx": 2, "bit_idx": 0}]}})
     assert ("p1", None, 5, 0) in pm._pending_clears
     assert ("p1", None, 2, 1) in pm._pending_clears
+
+
+def test_alarm_snapshot_is_the_frame_it_was_decided_on():
+    q = queue.Queue()
+    pm, alerts, cmds = make({"c1": {}}, {"c1": q})
+    store = FakeStore()
+    pm.set_event_store(store)
+    t0 = time.time()
+
+    def step(detected, frame_ts, dt):
+        q.put({"is_detected": detected, "frame_ts": frame_ts})
+        pm._drain_events(); pm._evaluate(t0 + dt)
+
+    step(False, 99.5, 0)
+    step(True, 100.04, 0.1)
+    assert {"cmd": "snapshot", "frame_ts": 100.04} in cmds
+    assert alerts[-1]["snapshot_ts"] == 100.04 and store.rows[-1]["snapshot_ts"] == 100.04
+    # still on: no further request; off: none either
+    step(True, 100.2, 0.2)
+    step(False, 101.0, 0.2 + plc_manager.OFF_DELAY_SECONDS + 0.1)
+    assert store.rows[-1]["is_detected"] is False and store.rows[-1]["snapshot_ts"] is None
+    assert [c for c in cmds if c.get("cmd") == "snapshot"] == [{"cmd": "snapshot", "frame_ts": 100.04}]
+
+
+def test_rule_alarm_snapshot_matches_reported_count():
+    q = queue.Queue()
+    cam = {"c1": dict(RULE_CAM["c1"], alarm_rules=dict(RULE_CAM["c1"]["alarm_rules"],
+                                                      gate={"mode": "always"}))}
+    pm, alerts, cmds = make(cam, {"c1": q})
+    q.put(dict(EVENT, frame_ts=200.25))
+    pm._drain_events(); pm._evaluate(200.3)
+    assert "(görülen 2)" in alerts[-1]["label"] and alerts[-1]["snapshot_ts"] == 200.25
+    assert cmds.index({"cmd": "snapshot", "frame_ts": 200.25}) < cmds.index({"cmd": "set_alarm", "active": True})
