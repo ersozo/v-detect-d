@@ -147,7 +147,7 @@ detector's class list automatically. Zones carry stable ids (`z_xxxxxxxx`) so re
 ## Camera Fault Monitoring
 
 A running camera is **faulted** when, for at least 3 s: no event for 5 s (or none within 60 s of start-up), the model is not
-loaded, or its PLC trigger bit cannot be read. Cameras stopped on purpose and data collection are not faults.
+loaded, its PLC trigger bit cannot be read, or its alarm evaluation fails. Cameras stopped on purpose and data collection are not faults.
 Faults are shown as a badge on the camera card, logged as events and written to PLC bits (see below).
 
 ## PLC Communication (`plc_manager.py`, `plc_client.py`)
@@ -167,14 +167,20 @@ Per PLC instance, every cycle (10 Hz):
 * Writes are grouped per (DB, byte) and **read-modify-written**; bits not owned by V-Detect are preserved.
 * If two mappings target the same bit, `True` wins (an alarm is never masked).
 * Outputs that disappear (camera deleted, mapping removed) are written `False` once.
+* Outputs also count as "disappeared" when the PLC's own bits or its DB number are changed; an old address the PLC does not
+  have is logged and skipped. After a change of IP/rack/slot nothing is reset, because that is another device.
+* Every PLC has its own connect / read-write job. A PLC that does not answer delays neither the other PLCs nor the alarm
+  evaluation; its trigger bits count as unknown after 2 s.
 * Changing a PLC's IP/rack/slot or disabling it drops the old connection immediately; reconnects are retried every 30 s.
+* An error in one cycle is logged and the loop goes on. A camera whose alarm cannot be evaluated has no alarm and is faulted.
 * A camera is "mapped" to a PLC if it has a camera output, a rule output or its trigger on that PLC.
 
 ## Event Log (`event_store.py`, `events.db`)
 
 One row per **state change** (alarm or fault on/off), not per frame. Columns are class-neutral:
 `camera_id`, `is_detected` (became active 1 / cleared 0), `obj_count`, `timestamp`, `label` (e.g. `Gövde: Vida < 4 (görülen 2)`),
-`kind` (`detection` / `rule` / `fault`), `snapshot_ts` (capture time of the frame the alarm was decided on). Rows older than 90 days are deleted at start-up. Older databases are migrated
+`kind` (`detection` / `rule` / `fault`), `snapshot_ts` (capture time of the frame the alarm was decided on). Rows older than 90 days are deleted at start-up and once a day. A damaged
+database is renamed to `events.db.corrupt-<timestamp>` and a new one is started. Older databases are migrated
 automatically (legacy `person_*` columns renamed, new columns added).
 
 Snapshots are stored as `captures/<camera>/detections/<YY.MM.DD>/<unix-milliseconds>.jpg`, named after the
@@ -198,11 +204,20 @@ Passwords in RTSP URLs are masked (`rtsp://user:***@host`) before anything is wr
 messages (e.g. `[tcp @ …] Connection refused`) bypass Python logging and only appear on a console; V-Detect's own
 "Failed to connect" / "Reconnecting" messages carry the same information.
 
+## Robustness
+
+- **One instance per data folder** (`vdetect.lock`, Qt `QLockFile`): two instances would fight over the same PLC bits.
+- **Durations use the monotonic clock**, wall time is only stored in events and file names; setting the PC clock is harmless.
+- **Bounded UI backlog**: `CameraWorker` has at most one decoded frame waiting for the UI thread.
+- **Crash reasons are logged**: camera process crashes and uncaught exceptions in Qt slots / threads go to the log file.
+- **Health check** (10 s) restarts dead camera processes and retries cameras that could not be started.
+- RTSP open / read time out after 15 s / 5 s (OpenCV default: 30 s).
+
 ## Configuration Persistence (`config.py`)
 
 `cameras_db.json` and `plcs_db.json` are written atomically (temp file + `fsync` + replace) and the previous version is kept
 as `*.bak`. On load, an unreadable file is recovered from the backup; invalid cameras/PLCs are skipped individually and the
-original file is preserved as `*.invalid-<timestamp>` for manual recovery.
+original file is preserved as `*.invalid-<timestamp>` for manual recovery. If a file cannot be written, the user is told.
 
 ## Model Loading (`detector.py`)
 
@@ -242,7 +257,7 @@ desktop/
 backend/
 ├── camera_process.py       Per-camera process: capture, detect, zone×class counting, annotate, publish
 ├── capture.py              RTSPCapture with background reader thread and reconnect
-├── detector.py             YOLO loading/export (lock + marker) and inference
+├── detector.py             Loading of exported YOLO models and inference
 ├── alarm_rules.py          RuleEngine (operators, AND/OR, hold time, gates)
 ├── plc_manager.py          Alarm decisions, fault monitoring, multi-PLC I/O loop
 ├── plc_client.py           snap7 helpers: connect, read bits, read-modify-write outputs
@@ -291,7 +306,7 @@ Renaming a camera moves its capture folder (never merges into an existing one); 
 ## Dependencies
 
 - **UI**: PySide6, qasync
-- **AI**: Ultralytics (YOLO26), OpenVINO, ONNX / onnxruntime, PyTorch
+- **AI**: OpenVINO, onnxruntime (Ultralytics / PyTorch only for model conversion, dev requirements)
 - **Computer vision**: OpenCV
 - **Industrial**: python-snap7 (Siemens S7)
 - **Validation**: pydantic v2
@@ -353,5 +368,7 @@ python scripts/build.py     # Windows production build
 ## Known Limitations
 
 - Camera passwords are stored in plain text in `cameras_db.json` (protect the data folder with OS permissions).
-- Class IDs are entered as numbers; custom models require knowing their class indices.
-- Very first model export can exceed the 60 s start-up grace, so the camera briefly shows a "no images" fault.
+- Snapshots and training data are never deleted automatically; a full disk stops new images from being saved.
+- Read-modify-write of a PLC byte is not atomic: a bit the PLC program changes between V-Detect's read and write of the same
+  byte is overwritten with its old value. Reserve whole bytes for V-Detect.
+- When the app is closed, its last alarm bits stay in the PLC; the PLC program must watch the lifebit.

@@ -366,6 +366,7 @@ class CameraFormDialog(QDialog):
             if self.is_adding or renamed:
                 if cam_data["enabled"]:
                     AppState.process_mgr.start_camera(cam_data)
+                    AppState.plc_mgr.camera_restarted(req_id)
             else:
                 was_enabled = old.get("enabled", True)
                 is_enabled = cam_data["enabled"]
@@ -387,6 +388,7 @@ class CameraFormDialog(QDialog):
                     if needs_restart:
                         AppState.process_mgr.stop_camera(req_id)
                         AppState.process_mgr.start_camera(cam_data)
+                        AppState.plc_mgr.camera_restarted(req_id)
                     else:
                         AppState.process_mgr.push_runtime_config(cam_data)
             AppState.plc_mgr.set_event_queues(AppState.process_mgr.event_queues)

@@ -97,8 +97,9 @@ class CameraConfig(BaseModel):
     alarm_rules: Optional[AlarmRuleSet] = None
 
     def get_rtsp_url(self) -> str:
-        user = urllib.parse.quote(self.username) if self.username else ""
-        pwd = urllib.parse.quote(self.password) if self.password else ""
+        # safe="": a "/" in the password would otherwise end the host part
+        user = urllib.parse.quote(self.username, safe="") if self.username else ""
+        pwd = urllib.parse.quote(self.password, safe="") if self.password else ""
 
         if user and pwd:
             auth = f"{user}:{pwd}@"

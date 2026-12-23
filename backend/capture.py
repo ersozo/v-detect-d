@@ -32,6 +32,7 @@ class RTSPCapture:
 
     RECONNECT_DELAY = 2.0
     READ_TIMEOUT = 5.0  # no new frame for this long -> treat as disconnected
+    OPEN_TIMEOUT = 15.0  # an unreachable camera (OpenCV default: 30 s)
 
     def __init__(self, url: str):
         self.url = url
@@ -43,6 +44,8 @@ class RTSPCapture:
         self._failed = False
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        # Set by the owner to end the reconnect pause early when it is stopping
+        self.stop_event = None
         self._connect()
 
     # ------------------------------------------------------------------
@@ -51,7 +54,12 @@ class RTSPCapture:
         if self._cap is not None:
             self._cap.release()
 
-        self._cap = cv2.VideoCapture(self.url, cv2.CAP_FFMPEG)
+        # With the read timeout a silent stream ends cap.read() by itself, so
+        # the reader thread can be joined instead of being abandoned.
+        self._cap = cv2.VideoCapture(self.url, cv2.CAP_FFMPEG, [
+            cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, int(self.OPEN_TIMEOUT * 1000),
+            cv2.CAP_PROP_READ_TIMEOUT_MSEC, int(self.READ_TIMEOUT * 1000),
+        ])
         self._cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
 
         with self._cond:
@@ -74,6 +82,8 @@ class RTSPCapture:
         while not stop.is_set():
             ret, frame = cap.read()
             with self._cond:
+                if stop.is_set():
+                    return  # abandoned: must not touch the new connection's state
                 if not ret or frame is None:
                     self._failed = True
                     self._cond.notify_all()
@@ -85,7 +95,7 @@ class RTSPCapture:
     def _stop_reader(self) -> None:
         if self._thread is not None:
             self._stop.set()
-            self._thread.join(timeout=self.READ_TIMEOUT)
+            self._thread.join(timeout=self.READ_TIMEOUT + 1.0)
             if self._thread.is_alive():
                 # Stuck inside cap.read(); releasing the capture underneath it
                 # would be unsafe, so abandon this capture object instead.
@@ -116,7 +126,10 @@ class RTSPCapture:
     def reconnect(self) -> None:
         logger.info("Reconnecting to %s ...", self.url)
         self._stop_reader()
-        time.sleep(self.RECONNECT_DELAY)
+        if self.stop_event is None:
+            time.sleep(self.RECONNECT_DELAY)
+        elif self.stop_event.wait(self.RECONNECT_DELAY):
+            return  # stopping: don't start another (slow) connection attempt
         self._connect()
 
     def release(self) -> None:

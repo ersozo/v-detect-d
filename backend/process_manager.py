@@ -35,6 +35,8 @@ class ProcessManager:
         self.response_queues: dict[str, multiprocessing.Queue] = {}
         self.stop_events: dict[str, multiprocessing.Event] = {}
         self._camera_configs: dict[str, dict] = {}
+        # Cameras that should run but whose process could not be started
+        self._retry_start: dict[str, dict] = {}
         self._req_counter = 0
         # Videos a stopped camera could not move out of the ASCII staging
         # folder (Windows, non-ASCII capture path): finish them now.
@@ -44,8 +46,20 @@ class ProcessManager:
     # Lifecycle
     # ------------------------------------------------------------------
 
+    def try_start_camera(self, camera_config: dict) -> bool:
+        """Like :meth:`start_camera`, but a failure (disk, memory, ...) is
+        logged and retried by the health check instead of raised."""
+        try:
+            self.start_camera(camera_config)
+            return True
+        except Exception:
+            logger.exception("Camera %s could not be started, will retry", camera_config.get("id"))
+            self._retry_start[camera_config["id"]] = camera_config
+            return False
+
     def start_camera(self, camera_config: dict) -> None:
         camera_id = camera_config["id"]
+        self._retry_start.pop(camera_id, None)
 
         if camera_id in self.processes:
             self.stop_camera(camera_id)
@@ -128,6 +142,7 @@ class ProcessManager:
         )
 
     def stop_camera(self, camera_id: str) -> None:
+        self._retry_start.pop(camera_id, None)
         if camera_id not in self.processes:
             return
 
@@ -295,21 +310,25 @@ class ProcessManager:
         a process is restarted so the caller can re-wire frame pumps etc.
         """
         while True:
-            for camera_id in list(self.processes):
-                proc = self.processes.get(camera_id)
-                if proc is None:
-                    continue
-                if not proc.is_alive():
-                    config = self._camera_configs.get(camera_id)
-                    if config is None:
-                        continue
-                    logger.warning(
-                        "Camera %s died (exit=%s), restarting …",
-                        camera_id,
-                        proc.exitcode,
-                    )
-                    self.stop_camera(camera_id)
-                    self.start_camera(config)
-                    if on_restart is not None:
+            for camera_id in list(self.processes) + list(self._retry_start):
+                try:
+                    if self._restart_if_dead(camera_id) and on_restart is not None:
                         await on_restart(camera_id)
+                except Exception:
+                    # Never let one camera end the supervision of the others
+                    logger.exception("Health check of camera %s failed", camera_id)
             await asyncio.sleep(10)
+
+    def _restart_if_dead(self, camera_id: str) -> bool:
+        proc = self.processes.get(camera_id)
+        if proc is None:
+            config = self._retry_start.get(camera_id)
+        elif proc.is_alive():
+            return False
+        else:
+            config = self._camera_configs.get(camera_id)
+            logger.warning("Camera %s died (exit=%s), restarting …", camera_id, proc.exitcode)
+        if config is None:
+            return False
+        self.stop_camera(camera_id)
+        return self.try_start_camera(config)

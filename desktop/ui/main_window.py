@@ -12,7 +12,7 @@ from desktop.ui.camera_widget import CameraCard
 
 from desktop.ui.forms.camera_form import CameraFormDialog
 from desktop.ui.forms.plc_form import PLCManagerDialog
-from backend.config import CAPTURES_DIR
+from backend.config import CAPTURES_DIR, set_save_error_handler
 from backend.version import VERSION
 
 def header_button_style(bg: str, hover: str, pressed: str) -> str:
@@ -145,6 +145,14 @@ class MainWindow(QMainWindow):
         # Connect alert / fault callbacks from backend to UI
         AppState.plc_mgr.set_alert_callback(self.on_alert_received)
         AppState.plc_mgr.set_fault_callback(self.on_fault_changed)
+        set_save_error_handler(self.on_save_error)
+
+    def on_save_error(self, message):
+        # Deferred: callers are in the middle of applying the change
+        QTimer.singleShot(0, lambda: QMessageBox.warning(
+            self, "Ayarlar kaydedilemedi",
+            "Değişiklik şu an geçerli, ancak diske yazılamadı; uygulama yeniden başlatılınca "
+            f"kaybolur. Disk alanını ve klasör izinlerini kontrol edin.\n\n{message}"))
 
     @Slot(dict)
     def on_alert_received(self, event):
@@ -192,9 +200,12 @@ class MainWindow(QMainWindow):
             self.plc_status_label.setText("PLC")
             self.plc_status_label.setStyleSheet("background-color: #374151; padding: 4px 8px; border-radius: 4px; color: #9ca3af;")
         else:
-            # Check if any are connected (or show first one)
-            active = any(statuses.values())
-            if active:
+            online = sum(statuses.values())
+            if 0 < online < len(statuses):
+                # Don't hide an unreachable PLC behind a connected one
+                self.plc_status_label.setText(f"PLC: {online}/{len(statuses)} online")
+                self.plc_status_label.setStyleSheet("background-color: #78350f; padding: 4px 8px; border-radius: 4px; color: #fbbf24; font-weight: bold;")
+            elif online:
                 self.plc_status_label.setText("PLC: online")
                 self.plc_status_label.setStyleSheet("background-color: #065f46; padding: 4px 8px; border-radius: 4px; color: #34d399; font-weight: bold;")
             else:

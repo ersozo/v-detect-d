@@ -66,6 +66,7 @@ class ElidedLabel(QLabel):
 
 class CameraWorker(QThread):
     new_frame = Signal(object, str) # Emits (QImage, camera_id)
+    _stuck: list = []  # threads that did not end in time; kept alive on purpose
 
     def __init__(self, camera_id, queue_getter):
         """*queue_getter()* returns the camera's current frame queue (or None).
@@ -78,6 +79,15 @@ class CameraWorker(QThread):
         self.camera_id = camera_id
         self.queue_getter = queue_getter
         self.running = True
+        # At most one frame is on its way to the UI thread.  Queued signals
+        # are unbounded: a busy UI would otherwise pile up decoded frames
+        # (~6 MB each at 1080p) until memory runs out.
+        self._frame_pending = False
+        self.new_frame.connect(self._frame_delivered, Qt.QueuedConnection)
+
+    @Slot(object, str)
+    def _frame_delivered(self, _image, _camera_id):
+        self._frame_pending = False  # runs in the UI thread
 
     def run(self):
         q = None
@@ -90,6 +100,8 @@ class CameraWorker(QThread):
                 continue
             try:
                 frame_bytes = q.get(timeout=0.2)
+                if self._frame_pending:
+                    continue  # UI is behind: skip this frame, show a newer one
                 # Decode jpeg
                 np_arr = np.frombuffer(frame_bytes, np.uint8)
                 img = cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
@@ -101,6 +113,7 @@ class CameraWorker(QThread):
                     cv2.cvtColor(img, cv2.COLOR_BGR2RGB, img)
                     qimg = QImage(img.data, w, h, bytes_per_line, QImage.Format_RGB888)
 
+                    self._frame_pending = True
                     self.new_frame.emit(qimg.copy(), self.camera_id)
             except Empty:
                 continue
@@ -113,7 +126,10 @@ class CameraWorker(QThread):
 
     def stop(self):
         self.running = False
-        self.wait()
+        # A camera process killed in the middle of a frame can leave q.get()
+        # waiting forever; don't let that freeze the UI.
+        if not self.wait(3000):
+            CameraWorker._stuck.append(self)
 
 class OpenGLVideoWidget(QOpenGLWidget):
     def __init__(self, parent=None):

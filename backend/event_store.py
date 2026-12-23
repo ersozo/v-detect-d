@@ -5,8 +5,8 @@ with a label describing what triggered it.  Columns are class-neutral:
 ``is_detected`` = the alarm/fault became active (1) or cleared (0),
 ``obj_count`` = number of objects involved, ``kind`` = detection / rule / fault,
 ``snapshot_ts`` = capture time of the frame the alarm was decided on (names
-its snapshot file).  Rows older than the retention period are deleted on
-start-up.
+its snapshot file).  Rows older than the retention period are deleted at
+start-up and once a day.
 """
 
 import logging
@@ -45,7 +45,24 @@ class EventStore:
         self._retention_days = retention_days
         self._lock = threading.Lock()
         self._conn: sqlite3.Connection | None = None
-        self._init_db()
+        self._last_prune = time.monotonic()
+        try:
+            self._init_db()
+        except sqlite3.DatabaseError as e:
+            if isinstance(e, sqlite3.OperationalError):
+                raise  # locked / disk full / no permission: the file may be fine
+            # Damaged file (e.g. power loss).  The event history must not keep
+            # cameras and PLCs from starting: set it aside and begin a new one.
+            logger.error("Event database %s is damaged (%s); starting a new one", self._db_path, e)
+            self._set_aside()
+            self._init_db()
+
+    def _set_aside(self) -> None:
+        self.close()
+        tag = time.strftime("corrupt-%Y%m%d-%H%M%S")
+        for suffix in ("", "-wal", "-shm"):
+            if os.path.exists(self._db_path + suffix):
+                os.replace(self._db_path + suffix, f"{self._db_path}.{tag}{suffix}")
 
     def _init_db(self) -> None:
         os.makedirs(os.path.dirname(self._db_path) or ".", exist_ok=True)
@@ -76,6 +93,7 @@ class EventStore:
             return 0
         cutoff = time.time() - self._retention_days * 86400
         with self._lock:
+            self._last_prune = time.monotonic()
             cur = self._conn.execute("DELETE FROM events WHERE timestamp < ?", (cutoff,))
             self._conn.commit()
         if cur.rowcount:
@@ -94,6 +112,8 @@ class EventStore:
                 (camera_id, int(is_detected), obj_count, ts, label, kind, snapshot_ts),
             )
             self._conn.commit()
+        if time.monotonic() - self._last_prune > 86400:
+            self.prune()  # the app may run for months without a restart
 
     def query(
         self,

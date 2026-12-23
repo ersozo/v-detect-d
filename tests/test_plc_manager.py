@@ -141,7 +141,7 @@ def test_event_store_logs_state_changes_only():
     for detected in [False, False, True, True, True, False]:
         q.put({"is_detected": detected, "label": "Insan"})
         pm._drain_events()
-        pm._evaluate(time.time() + (plc_manager.OFF_DELAY_SECONDS + 0.1 if not detected else 0))
+        pm._evaluate(time.monotonic() + (plc_manager.OFF_DELAY_SECONDS + 0.1 if not detected else 0))
     assert [r["is_detected"] for r in store.rows] == [True, False]
     assert store.rows[0]["label"] == "Insan" and store.rows[0]["kind"] == "detection"
 
@@ -176,7 +176,7 @@ def _outputs(pm):
 
 def test_startup_grace_then_no_images_fault():
     pm, q, faults, _ = _fault_mgr()
-    t0 = time.time()
+    t0 = time.monotonic()
     pm._evaluate(t0)
     pm._evaluate(t0 + plc_manager.STARTUP_GRACE_SECONDS - 1)
     assert faults == []                                     # still starting up
@@ -259,7 +259,7 @@ def test_data_collection_is_not_fault():
 
 def test_stopped_camera_fault_cleared():
     pm, q, faults, _ = _fault_mgr()
-    t0 = time.time()
+    t0 = time.monotonic()
     pm._evaluate(t0)
     late = t0 + plc_manager.STARTUP_GRACE_SECONDS + 1
     pm._evaluate(late)
@@ -284,7 +284,7 @@ def test_alarm_snapshot_is_the_frame_it_was_decided_on():
     pm, alerts, cmds = make({"c1": {}}, {"c1": q})
     store = FakeStore()
     pm.set_event_store(store)
-    t0 = time.time()
+    t0 = time.monotonic()
 
     def step(detected, frame_ts, dt):
         q.put({"is_detected": detected, "frame_ts": frame_ts})

@@ -127,6 +127,22 @@ def normalize_zones(zones: list | None) -> None:
             migrate_zone_color(z)
 
 
+# The UI sets this to tell the user that a change was not stored
+_save_error_handler = None
+
+
+def set_save_error_handler(handler) -> None:
+    """handler(message) is called when a configuration file cannot be written."""
+    global _save_error_handler
+    _save_error_handler = handler
+
+
+def _save_failed(path: str, e: Exception) -> None:
+    logger.error("Error saving %s: %s", path, e)
+    if _save_error_handler:
+        _save_error_handler(f"{path}\n{e}")
+
+
 # --- Camera config ---
 def load_cameras() -> dict[str, dict]:
     from backend.models import CameraConfig
@@ -170,7 +186,7 @@ def save_cameras(cameras: dict[str, dict]) -> None:
         _atomic_write_json(CAMERAS_DB_FILE, data)
         logger.info("Saved %d cameras to database", len(cameras))
     except Exception as e:
-        logger.error("Error saving cameras: %s", e)
+        _save_failed(CAMERAS_DB_FILE, e)
 
 
 # --- PLC config (Multi-PLC support) ---
@@ -208,5 +224,5 @@ def save_plc_config(config: dict) -> dict:
         _atomic_write_json(PLCS_DB_FILE, config)
         logger.info("PLC database saved")
     except Exception as e:
-        logger.error("Error saving PLC database: %s", e)
+        _save_failed(PLCS_DB_FILE, e)
     return config

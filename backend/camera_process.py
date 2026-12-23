@@ -295,8 +295,19 @@ class CameraProcess(multiprocessing.Process):
                 format=f"[%(levelname)s] [cam:{self.camera_id}] %(message)s",
             )
         self.log = logging.getLogger(f"camera.{self.camera_id}")
-        log = self.log # Compatibility with old references in run()
+        try:
+            self._run_loop(self.log)
+        except Exception:
+            # Without this the traceback only goes to stderr, which the
+            # windowed Windows build discards.  The health check restarts us.
+            self.log.critical("Camera process crashed", exc_info=True)
+            raise SystemExit(1) from None
+        finally:
+            if self.video_writer:  # an AVI without its index is unreadable
+                self.video_writer.release()
+                self.video_writer = None
 
+    def _run_loop(self, log) -> None:
         from version import VERSION
         from capture import RTSPCapture
         from detector import Detector
@@ -308,6 +319,7 @@ class CameraProcess(multiprocessing.Process):
         cv2.setNumThreads(0)
 
         capture = RTSPCapture(self.rtsp_url)
+        capture.stop_event = self.stop_event
         model_path = self.custom_model if self.custom_model else self.model_size
         detector = Detector(model_path, self.confidence)
         class_names = detector.get_names()
@@ -333,7 +345,9 @@ class CameraProcess(multiprocessing.Process):
         frame_count = 0
         last_detections: list[dict] = []
         detection_active = False
-        last_save_ts = 0.0
+        # Durations use the monotonic clock: setting the PC clock back must
+        # not stop snapshots (or make the frame buffer grow).
+        last_save_ts = float("-inf")
         # Capture time of the frame last_detections were found on; events
         # carry it so a snapshot can be matched to the counts exactly.
         last_detect_ts: float | None = None
@@ -427,7 +441,7 @@ class CameraProcess(multiprocessing.Process):
             # Only detection frames: their boxes belong to the frame itself
             if should_detect:
                 snap_buffer.append((frame_ts, frame_bytes))
-            while snap_buffer and frame_ts - snap_buffer[0][0] > SNAPSHOT_BUFFER_S:
+            while snap_buffer and abs(frame_ts - snap_buffer[0][0]) > SNAPSHOT_BUFFER_S:
                 snap_buffer.popleft()
 
             # --- publish (leaky queues — always latest, never backlog) ---
@@ -476,7 +490,7 @@ class CameraProcess(multiprocessing.Process):
                     to_save.append(hit)
             self.snapshot_requests.clear()
             # 2) while the alarm lasts, one frame per second
-            now = time.time()
+            now = time.monotonic()
             snapshot_trigger = self.external_alarm if self.rules_mode else detection_active
             if snapshot_trigger and should_detect and now - last_save_ts >= 1.0:
                 to_save.append((frame_ts, frame_bytes))
@@ -497,16 +511,17 @@ class CameraProcess(multiprocessing.Process):
                         self.video_writer.release()
                         self.video_writer = None
 
-                    interval = self.data_collection.get("interval", 5)
+                    interval = max(1, int(self.data_collection.get("interval") or 1))
                     if frame_count % interval == 0:
                         ts_ms = int(time.time() * 1000)
                         raw_path = os.path.join(self.current_session_dir, f"raw_{ts_ms}.jpg")
-                        if not imwrite(raw_path, frame) and not raw_failed:
+                        saved = imwrite(raw_path, frame)
+                        if not saved and not raw_failed:
                             log.error("Could not save data collection frame: %s", raw_path)
-                            raw_failed = True
+                        raw_failed = not saved
 
                 elif mode == "video":
-                    if self.video_writer is None and time.time() >= video_retry_at:
+                    if self.video_writer is None and time.monotonic() >= video_retry_at:
                         # Initialize VideoWriter
                         ts_ms = int(time.time() * 1000)
                         # Switch to AVI/XVID for better stability on Windows
@@ -525,7 +540,7 @@ class CameraProcess(multiprocessing.Process):
                             log.error("Failed to open VideoWriter for path: %s (retrying in %ds)",
                                       self.video_writer.target, VIDEO_RETRY_S)
                             self.video_writer = None
-                            video_retry_at = time.time() + VIDEO_RETRY_S
+                            video_retry_at = time.monotonic() + VIDEO_RETRY_S
                         else:
                             via = ("" if self.video_writer.target == v_path
                                    else f" (via {self.video_writer.target})")
@@ -547,10 +562,6 @@ class CameraProcess(multiprocessing.Process):
                 log.info("First frame captured and queued")
             elif frame_count % 300 == 0:
                 log.info("Frames processed: %d", frame_count)
-
-        if self.video_writer:
-            self.video_writer.release()
-            self.video_writer = None
 
         capture.release()
         log.info("Process stopped")

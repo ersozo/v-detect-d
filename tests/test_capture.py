@@ -17,7 +17,7 @@ class FakeVideoCapture:
     interval = 0.01
     limit = None
 
-    def __init__(self, url, backend=None):
+    def __init__(self, url, backend=None, params=None):
         self.n = 0
         self.opened = True
 

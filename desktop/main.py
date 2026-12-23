@@ -28,18 +28,22 @@ async def main_loop(fullscreen=False, main_logging=None):
         # Start backend components for enabled cameras
         for cam_id, cam_data in AppState.cameras.items():
             if cam_data.get("enabled", True):
-                AppState.process_mgr.start_camera(cam_data)
+                AppState.process_mgr.try_start_camera(cam_data)
 
         AppState.plc_mgr.set_event_queues(AppState.process_mgr.event_queues)
         
         plc_task = asyncio.create_task(AppState.plc_mgr.run())
-    except Exception:
+    except Exception as e:
         log.critical("Failed to initialize backend components", exc_info=True)
+        from PySide6.QtWidgets import QMessageBox
+        QMessageBox.critical(None, "V-Detect", f"V-Detect başlatılamadı:\n\n{e}\n\n"
+                             "Ayrıntılar log dosyasında.")
         return
 
     async def on_restart(cam_id):
-        # Could reconnect the UI queue here later
-        pass
+        # The new process does not know that its alarm is still active
+        if AppState.plc_mgr.get_alarm(cam_id):
+            AppState.process_mgr.send_command(cam_id, {"cmd": "set_alarm", "active": True})
 
     health_task = asyncio.create_task(
         AppState.process_mgr.health_check_loop(on_restart=on_restart)
@@ -65,11 +69,40 @@ async def main_loop(fullscreen=False, main_logging=None):
         # Await tasks to ensure they are cleaned up
         try:
             await asyncio.gather(plc_task, health_task, return_exceptions=True)
-        except:
-            pass
+        except Exception:
+            log.exception("Error while stopping background tasks")
 
         AppState.process_mgr.stop_all()
         AppState.event_store.close()
+
+
+def log_uncaught_exceptions():
+    """Errors in Qt slots and threads only reach stderr, which the windowed
+    Windows build discards: write them to the log as well."""
+    import logging
+    import threading
+    log = logging.getLogger("vdetect")
+
+    def hook(exc_type, exc, tb):
+        if not issubclass(exc_type, KeyboardInterrupt):
+            log.critical("Uncaught exception", exc_info=(exc_type, exc, tb))
+
+    sys.excepthook = hook
+    threading.excepthook = lambda a: hook(a.exc_type, a.exc_value, a.exc_traceback)
+
+
+def acquire_single_instance(data_dir):
+    """Lock *data_dir* for this process; None if another V-Detect uses it.
+
+    Two instances would write the same PLC bits against each other and
+    overwrite each other's settings.  Qt detects locks left by a crash.
+    """
+    from PySide6.QtCore import QLockFile
+    lock = QLockFile(os.path.join(data_dir, "vdetect.lock"))
+    lock.setStaleLockTime(0)  # never by age, only if the owner is gone
+    if lock.tryLock(100) or lock.error() != QLockFile.LockFailedError:
+        return lock  # locked, or locking is not possible here: don't block the start
+    return None
 
 if __name__ == "__main__":
     import multiprocessing
@@ -135,11 +168,19 @@ if __name__ == "__main__":
 
     # Central logging: log file + log window (+ console in development).
     # Camera processes send their records to this process.
-    from backend.config import LOGS_DIR
+    from backend.config import DATA_DIR, LOGS_DIR
     from backend.logging_setup import setup_main_logging
-    main_logging = setup_main_logging(LOGS_DIR)
 
     app = QApplication.instance() or QApplication(sys.argv)
+    instance_lock = acquire_single_instance(DATA_DIR)
+    if instance_lock is None:
+        from PySide6.QtWidgets import QMessageBox
+        QMessageBox.warning(None, "V-Detect", "V-Detect zaten çalışıyor.")
+        sys.exit(1)
+
+    main_logging = setup_main_logging(LOGS_DIR)
+    log_uncaught_exceptions()
+
     # Wayland matches the window to vdetect.desktop (menu entry) by this name,
     # so the dock shows the V-Detect icon
     app.setDesktopFileName("vdetect")
