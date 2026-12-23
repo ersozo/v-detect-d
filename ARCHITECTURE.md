@@ -119,7 +119,7 @@ event_queues ──► per camera:
 | ---------------- | -------------- | ------------------------------------------------------------------------------------- |
 | `frame_queue`    | camera → UI    | Annotated JPEG bytes (leaky, latest only)                                             |
 | `event_queue`    | camera → main  | Detection state and per-zone/per-class counts (leaky, latest only)                    |
-| `control_queue`  | main → camera  | `update_config`, `set_zones`, `set_roi`, `clear_*`, `update_quality`, `update_data_collection`, `set_alarm`, `snapshot`, `get_frame` |
+| `control_queue`  | main → camera  | `update_config`, `set_zones`, `set_roi`, `clear_*`, `update_quality`, `update_data_collection`, `set_alarm`, `snapshot`, `disk_full`, `get_frame` |
 | `response_queue` | camera → main  | `(request_id, jpeg)` replies to `get_frame`; never blocks the camera, stale replies are discarded |
 
 The UI's `CameraWorker` looks its frame queue up again whenever it changes, so the feed recovers automatically when a camera
@@ -210,6 +210,9 @@ messages (e.g. `[tcp @ …] Connection refused`) bypass Python logging and only 
 - **Durations use the monotonic clock**, wall time is only stored in events and file names; setting the PC clock is harmless.
 - **Bounded UI backlog**: `CameraWorker` has at most one decoded frame waiting for the UI thread.
 - **Crash reasons are logged**: camera process crashes and uncaught exceptions in Qt slots / threads go to the log file.
+- **Storage limits** (`storage.py`, `settings.json`, checked every minute): snapshots older than 90 days are deleted; above
+  90 % disk usage the oldest go first (never the last 7 days). If that is not enough, cameras get `disk_full` and only save
+  alarm-start images. Unreadable settings switch the clean-up off instead of falling back to defaults.
 - **Health check** (10 s) restarts dead camera processes and retries cameras that could not be started.
 - RTSP open / read time out after 15 s / 5 s (OpenCV default: 30 s).
 
@@ -251,6 +254,7 @@ desktop/
         ├── plc_form.py             PLC manager & instance editor
         ├── roi_form.py             Polygon zone editor
         ├── crop_form.py            Visual privacy-crop selection
+        ├── storage_form.py         Snapshot retention and disk limit
         ├── data_collection_form.py Training-data recording settings
         └── validation.py           Pydantic errors → Turkish messages
 
@@ -264,6 +268,7 @@ backend/
 ├── process_manager.py      Camera process lifecycle, IPC, capture folders, health check
 ├── event_store.py          SQLite audit trail (state changes, retention, migrations)
 ├── snapshots.py            Snapshot file names; write / find an event's snapshot
+├── storage.py              Snapshot retention, disk limit, pausing saves on a full disk
 ├── logging_setup.py        Central logging: child→main queue, rotating file, UI buffer, masking
 ├── config.py               Paths and crash-safe JSON persistence
 ├── models.py               Pydantic models (cameras, zones, rules, PLCs)
@@ -368,7 +373,7 @@ python scripts/build.py     # Windows production build
 ## Known Limitations
 
 - Camera passwords are stored in plain text in `cameras_db.json` (protect the data folder with OS permissions).
-- Snapshots and training data are never deleted automatically; a full disk stops new images from being saved.
+- Training data is never deleted automatically; above the disk limit data collection is paused.
 - Read-modify-write of a PLC byte is not atomic: a bit the PLC program changes between V-Detect's read and write of the same
   byte is overwritten with its old value. Reserve whole bytes for V-Detect.
 - When the app is closed, its last alarm bits stay in the PLC; the PLC program must watch the lifebit.

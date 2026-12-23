@@ -49,6 +49,8 @@ async def main_loop(fullscreen=False, main_logging=None):
         AppState.process_mgr.health_check_loop(on_restart=on_restart)
     )
 
+    storage_task = asyncio.create_task(AppState.storage.run())
+
     from desktop.ui.main_window import MainWindow
     window = MainWindow()
     if fullscreen:
@@ -65,10 +67,11 @@ async def main_loop(fullscreen=False, main_logging=None):
         AppState.plc_mgr.stop()
         plc_task.cancel()
         health_task.cancel()
+        storage_task.cancel()
         
         # Await tasks to ensure they are cleaned up
         try:
-            await asyncio.gather(plc_task, health_task, return_exceptions=True)
+            await asyncio.gather(plc_task, health_task, storage_task, return_exceptions=True)
         except Exception:
             log.exception("Error while stopping background tasks")
 

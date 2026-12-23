@@ -19,6 +19,7 @@ class AppState:
     process_mgr = None
     plc_mgr = None
     event_store = None
+    storage = None  # backend.storage.StorageGuard
     cameras: dict = {}
     plc_config: dict = {}
     logging = None  # backend.logging_setup.MainLogging (log file, buffer, queue)
@@ -32,6 +33,7 @@ class AppState:
         from backend.event_store import EventStore
         from backend.plc_manager import PLCManager
         from backend.process_manager import ProcessManager
+        from backend.storage import StorageGuard
 
         cls.logging = main_logging
         cls.process_mgr = ProcessManager(
@@ -40,6 +42,8 @@ class AppState:
         )
         cls.plc_mgr = PLCManager()
         cls.event_store = EventStore(cfg.EVENTS_DB_PATH)
+        cls.storage = StorageGuard(cfg.CAPTURES_DIR, cfg.load_settings(), cls.process_mgr.send_command,
+                                   lambda: list(cls.process_mgr.processes))
         cls.cameras = cfg.load_cameras()
         cls.plc_config = cfg.load_plc_config()
 

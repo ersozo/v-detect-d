@@ -64,8 +64,9 @@ Ayarların, görsellerin ve kayıtların tutulduğu klasör: **Windows** `%APPDA
 
 | Öğe            | İşlev                                                                                     |
 | -------------- | ----------------------------------------------------------------------------------------- |
-| PLC durumu     | `PLC: online` (en az bir PLC bağlı) / `PLC: offline` / PLC tanımlı değilse gri `PLC`       |
+| PLC durumu     | `PLC: online` (hepsi bağlı) / `PLC: 1/2 online` (bir kısmı bağlı) / `PLC: offline` / etkin PLC yoksa gri `PLC` |
 | PLC Ayarları   | PLC ekleme, düzenleme, silme ([Bölüm 6](#6-plc-ayarları))                                  |
+| Depolama       | Alarm görsellerinin saklama süresi ve disk sınırı ([Bölüm 9](#9-kayıtlar-olaylar-görseller-ve-log)) |
 | Kamera Ekle    | Yeni kamera ([Bölüm 3](#3-kamera-ekleme-ve-düzenleme))                                     |
 | Rapor          | Sağdaki **Son Tespitler** panelini aç / kapat                                              |
 | Log            | Uygulama kayıtları penceresi ([Bölüm 9](#9-kayıtlar-olaylar-görseller-ve-log))              |
@@ -83,7 +84,8 @@ Ayarların, görsellerin ve kayıtların tutulduğu klasör: **Windows** `%APPDA
 - **Alarm** olduğunda kartın arka planı kameraya seçilen alarm rengine döner.
 - **⚠ Arıza** etiketi kamera arızasını gösterir; fareyle üzerine gelince nedeni görünür.
 - Bir kameranın görüntüsüne **çift tıklayınca** sadece o kamera büyük gösterilir; tekrar çift tıklayınca ızgaraya dönülür.
-- **F11** tam ekranı açar / kapatır. **Esc** tam ekrandan çıkar; tam ekranda değilken **uygulamayı kapatır**.
+- **F11** tam ekranı açar / kapatır. **Esc** tam ekrandan çıkar; tam ekranda değilken onay sorarak
+  **uygulamayı kapatır**. Kapatınca tespit ve PLC haberleşmesi durur.
 
 **Son Tespitler paneli**: alarm ve arızaların listesi. Bir alarm satırına **çift tıklayınca** o ana ait görsel açılır.
 *Temizle* listeyi temizler (kayıtlar silinmez), *Klasör* görsel klasörünü açar.
@@ -324,6 +326,14 @@ Kendi modelinizi eğitmek için ham görüntü toplar.
 saniyede en fazla bir görsel daha eklenir: `captures/<kamera adı>/detections/<YY.AA.GG>/<zaman>.jpg`.
 *Son Tespitler*'de çift tıklama, kayıttaki sayının ("görülen N") ait olduğu kareyi açar.
 
+**Depolama** (üst çubukta **Depolama**): görsellerin diski doldurmasını önler.
+
+- **Alarm görsellerini sakla** (varsayılan 90 gün): daha eski alarm görselleri kalıcı olarak silinir. 0 = sınırsız.
+- **Disk doluluk sınırı** (varsayılan %90): aşılırsa en eski alarm görselleri silinir; son 7 gün korunur. Yer yine
+  yetmezse üst çubukta **Disk dolu** görünür, veri toplama ve alarm sürerken eklenen görseller duraklatılır. Alarm
+  başlangıç görseli kaydedilmeye devam eder. 0 = kapalı.
+- Veri toplama kayıtları (`training`) otomatik silinmez; gerekmeyenleri elle silin.
+
 **Olay geçmişi**: alarm ve arızaların başlangıç / bitişi `events.db` dosyasında tutulur (90 günden eskiler silinir).
 
 **Log penceresi** (üst çubukta **Log**): uygulamanın canlı kayıtları — kamera bağlantısı, model yükleme,
@@ -365,7 +375,7 @@ Sonraki oturum açılışlarında V-Detect tam ekran başlar. Kaldırmak için a
 | Alarm titriyor / yanlış alarm             | Kararlılık süresini artırın, Güven değerini yükseltin, bölgeyi daraltın                                |
 | Tespit kaçıyor                            | Güven değerini düşürün, daha büyük model (`s`/`m`) seçin, Kare Atla'yı 0 yapın                         |
 | Bölge editöründe görüntü yok              | Kamera durdurulmuş veya bağlantı yok; kamerayı başlatıp *Bölge Düzenle*'yi tekrar açın                  |
-| Olay görseli bulunamadı                   | Görsel sadece alarm sırasında ve tespit yapılırken kaydedilir; görsel klasörü silinmiş olabilir          |
+| Olay görseli bulunamadı                   | Görsel sadece alarm sırasında ve tespit yapılırken kaydedilir; saklama süresi / disk sınırı nedeniyle silinmiş olabilir          |
 
 ---
 
@@ -377,6 +387,7 @@ Veri klasörü: **Windows** `%APPDATA%\VDetect` · **Linux** `~/.local/share/v-d
 | ------------------- | ------------------------------------------------------------- |
 | `cameras_db.json`   | Kameralar, bölgeler, alarm kuralları, PLC çıkışları            |
 | `plcs_db.json`      | PLC'ler                                                       |
+| `settings.json`     | Depolama sınırları                                            |
 | `*.bak`             | Bir önceki kayıtlı ayarlar (otomatik)                          |
 | `events.db`         | Alarm / arıza geçmişi                                         |
 | `models/`           | Yapay zekâ modelleri                                          |

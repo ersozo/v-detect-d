@@ -256,6 +256,7 @@ class CameraProcess(multiprocessing.Process):
         self.rules_mode = rules_mode
         self.log_queue = log_queue
         self.external_alarm = False
+        self.disk_full = False  # main process: only save alarm-start images
         # frame_ts values whose snapshot the main process asked for
         self.snapshot_requests: list[float] = []
         # IPC channels
@@ -492,7 +493,7 @@ class CameraProcess(multiprocessing.Process):
             # 2) while the alarm lasts, one frame per second
             now = time.monotonic()
             snapshot_trigger = self.external_alarm if self.rules_mode else detection_active
-            if snapshot_trigger and should_detect and now - last_save_ts >= 1.0:
+            if snapshot_trigger and should_detect and not self.disk_full and now - last_save_ts >= 1.0:
                 to_save.append((frame_ts, frame_bytes))
             if to_save:
                 last_save_ts = now
@@ -502,7 +503,8 @@ class CameraProcess(multiprocessing.Process):
                     log.error("Could not save detection snapshot in %s", self.img_path)
                 snapshot_failed = not saved
 
-            if self.data_collection and self.data_collection.get("enabled") and self.current_session_dir:
+            if (self.data_collection and self.data_collection.get("enabled")
+                    and self.current_session_dir and not self.disk_full):
                 mode = self.data_collection.get("mode", "frames")
 
                 if mode == "frames":
@@ -550,7 +552,7 @@ class CameraProcess(multiprocessing.Process):
                     if self.video_writer:
                         self.video_writer.write(frame)
             else:
-                # Collection disabled, ensure video writer is released
+                # Collection disabled (or disk full), ensure video writer is released
                 if self.video_writer:
                     log.info("Closing video recording.")
                     self.video_writer.release()
@@ -634,6 +636,9 @@ class CameraProcess(multiprocessing.Process):
 
                 elif action == "set_alarm":
                     self.external_alarm = bool(cmd.get("active", False))
+
+                elif action == "disk_full":
+                    self.disk_full = bool(cmd.get("active", False))
 
                 elif action == "snapshot":
                     if cmd.get("frame_ts") is not None:

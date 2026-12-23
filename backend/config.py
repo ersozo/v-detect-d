@@ -46,6 +46,7 @@ CAMERAS_DB_FILE = os.path.join(DATA_DIR, "cameras_db.json")
 PLC_CONFIG_FILE = os.path.join(DATA_DIR, "plc_config.json")
 PLCS_DB_FILE = os.path.join(DATA_DIR, "plcs_db.json")
 CAPTURES_DIR = os.path.join(DATA_DIR, "captures")
+SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
 EVENTS_DB_PATH = os.path.join(DATA_DIR, "events.db")
 LOGS_DIR = os.path.join(DATA_DIR, "logs")
 
@@ -226,3 +227,25 @@ def save_plc_config(config: dict) -> dict:
     except Exception as e:
         _save_failed(PLCS_DB_FILE, e)
     return config
+
+
+# --- Application settings ---
+def load_settings() -> dict:
+    from backend.models import AppSettings
+    if not os.path.exists(SETTINGS_FILE) and not os.path.exists(SETTINGS_FILE + ".bak"):
+        return AppSettings().model_dump()
+    data = _read_json_with_backup(SETTINGS_FILE)
+    try:
+        return AppSettings(**data).model_dump()
+    except Exception as e:
+        # These limits delete files: never replace unreadable ones by defaults
+        logger.error("Invalid settings, automatic clean-up is off: %s", e)
+        return AppSettings(retention_days=0, max_disk_percent=0).model_dump()
+
+
+def save_settings(settings: dict) -> None:
+    try:
+        _atomic_write_json(SETTINGS_FILE, settings)
+        logger.info("Settings saved: %s", settings)
+    except Exception as e:
+        _save_failed(SETTINGS_FILE, e)

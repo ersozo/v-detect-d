@@ -180,6 +180,12 @@ class PLCInstance(BaseModel):
     camera_mappings: dict[str, PLCCameraMapping] = {}
 
 
+class AppSettings(BaseModel):
+    """Application-wide settings (0 = limit off)."""
+    retention_days: int = Field(default=90, ge=0, le=3650)
+    max_disk_percent: int = Field(default=90, ge=0, le=99)
+
+
 class PLCConfig(BaseModel):
     """Collection of PLC instances and global settings."""
     instances: dict[str, PLCInstance] = {}

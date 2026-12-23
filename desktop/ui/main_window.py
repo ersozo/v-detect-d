@@ -71,6 +71,18 @@ class MainWindow(QMainWindow):
         self.header_layout.addWidget(self.add_cam_btn)
         self.header_layout.addWidget(self.toggle_sidebar_btn)
 
+        self.storage_btn = QPushButton("Depolama")
+        self.storage_btn.setStyleSheet(button_style_plc)
+        self.storage_btn.setToolTip("Alarm görsellerinin saklama süresi ve disk doluluk sınırı")
+        self.storage_btn.clicked.connect(self.open_storage_settings)
+        self.header_layout.insertWidget(self.header_layout.indexOf(self.add_cam_btn), self.storage_btn)
+
+        self.disk_label = QLabel("")
+        self.disk_label.setStyleSheet("background-color: #7f1d1d; padding: 4px 8px; border-radius: 4px; color: #f87171; font-weight: bold;")
+        self.disk_label.setToolTip("Disk sınırı aşıldı: veri toplama ve tekrarlanan alarm görselleri duraklatıldı.")
+        self.disk_label.setVisible(False)
+        self.header_layout.insertWidget(self.header_layout.indexOf(self.plc_status_label), self.disk_label)
+
         self.log_btn = QPushButton("Log")
         self.log_btn.setStyleSheet(button_style_panel)
         self.log_btn.setToolTip("Uygulama kayıtları (kamera bağlantısı, PLC, hatalar)")
@@ -193,7 +205,16 @@ class MainWindow(QMainWindow):
         if self.event_list.count() > 50:
             self.event_list.takeItem(self.event_list.count() - 1)
 
+    def open_storage_settings(self):
+        from desktop.ui.forms.storage_form import StorageFormDialog
+        StorageFormDialog(self).exec()
+
     def update_status(self):
+        storage = AppState.storage
+        if storage.disk_full:
+            self.disk_label.setText(f"Disk dolu: %{storage.disk_percent:.0f}")
+        self.disk_label.setVisible(storage.disk_full)
+
         # Update PLC Status
         statuses = AppState.plc_mgr.get_statuses()
         if not statuses:
@@ -369,7 +390,11 @@ class MainWindow(QMainWindow):
         if event.key() == Qt.Key_Escape:
             if self.isFullScreen():
                 self.showNormal()
-            else:
+            elif QMessageBox.question(
+                self, "Uygulamayı kapat",
+                "V-Detect kapatılsın mı?\n\nTespit, alarmlar ve PLC haberleşmesi duracak.",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            ) == QMessageBox.Yes:
                 self.close()
         elif event.key() == Qt.Key_F11:
             if self.isFullScreen():

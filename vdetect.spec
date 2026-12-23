@@ -99,6 +99,7 @@ a = Analysis(
         'backend.version',
         'backend.alarm_rules',
         'backend.snapshots',
+        'backend.storage',
         'backend.model_paths',
         'backend.model_meta',
         'backend.image_io',
