@@ -326,7 +326,9 @@ Kendi modelinizi eğitmek için ham görüntü toplar.
 saniyede en fazla bir görsel daha eklenir: `captures/<kamera adı>/detections/<YY.AA.GG>/<zaman>.jpg`.
 *Son Tespitler*'de çift tıklama, kayıttaki sayının ("görülen N") ait olduğu kareyi açar.
 
-**Depolama** (üst çubukta **Depolama**): görsellerin diski doldurmasını önler.
+**Depolama** (üst çubukta **Depolama**): görsellerin diski doldurmasını önler. Pencerenin üstündeki
+çubuk disk doluluğunu, üzerindeki çizgi sınırı gösterir; sınır aşılınca çubuk kırmızı olur. Ayarların yanındaki bilgi
+simgesinin üzerine gelince veya simgeye tıklayınca açıklaması görünür.
 
 - **Alarm görsellerini sakla** (varsayılan 90 gün): daha eski alarm görselleri kalıcı olarak silinir. 0 = sınırsız.
 - **Disk doluluk sınırı** (varsayılan %90): aşılırsa en eski alarm görselleri silinir; son 7 gün korunur. Yer yine

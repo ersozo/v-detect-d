@@ -248,6 +248,7 @@ desktop/
     ├── camera_widget.py    CameraCard + CameraWorker (frame decoding thread), alarm/fault visuals
     ├── log_window.py       "Log": live log viewer with filters
     ├── color_button.py     Shared colour picker button (alarm colour, zone colour)
+    ├── info_button.py      "i" icon with an explanation on hover / click
     └── forms/
         ├── camera_form.py          Connection, AI, image and PLC output settings (+ validation)
         ├── alarm_rule_form.py      Alarm rule editor with live counts

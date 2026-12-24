@@ -144,3 +144,38 @@ def test_storage_dialog_and_esc_confirmation(monkeypatch, tmp_path):
         w.status_timer.stop()
         bcfg.set_save_error_handler(None)
         w.deleteLater()
+
+
+def test_storage_dialog_texts_follow_the_values(monkeypatch):
+    pytest.importorskip("PySide6")
+    from PySide6.QtWidgets import QApplication, QToolTip
+    app = QApplication.instance() or QApplication([])
+    from desktop.core.app_state import AppState
+    from desktop.ui.forms.storage_form import StorageFormDialog
+    from desktop.ui.info_button import InfoButton
+    AppState.init()
+    monkeypatch.setattr(AppState.storage, "settings", {"retention_days": 90, "max_disk_percent": 90})
+
+    monkeypatch.setattr(AppState.storage, "disk_percent", None)  # opened before the first check
+    d = StorageFormDialog()
+    assert "Ölçülüyor" in d.usage_label.text() and not d.usage_bar.exceeded()
+
+    monkeypatch.setattr(AppState.storage, "disk_percent", 62.0)
+    d = StorageFormDialog()
+    assert "%62" in d.usage_label.text() and "%90" in d.usage_label.text()
+    assert "90 günden" in d.retention_hint.text() and "kalıcı" in d.retention_hint.text()
+    d.days_spin.setValue(0)
+    assert "silinmez" in d.retention_hint.text()
+    d.disk_spin.setValue(50)
+    assert d.usage_bar.exceeded() and "aşıldı" in d.usage_label.text()
+    d.disk_spin.setValue(0)
+    assert not d.usage_bar.exceeded() and "kapalı" in d.usage_label.text()
+
+    d.show()
+    app.processEvents()
+    try:
+        d.findChildren(InfoButton)[1].click()  # touch screens have no hover
+        assert "Son 7 gün korunur" in QToolTip.text()
+    finally:
+        QToolTip.hideText()
+        d.close()
